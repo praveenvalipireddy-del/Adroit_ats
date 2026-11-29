@@ -8,6 +8,7 @@
 Run: python test_linkedin_poster_browser.py
 """
 import io
+import re
 import json
 import os
 import socket
@@ -119,6 +120,14 @@ We are actively hiring Cybersecurity Analysts across Canada (labelled fixture po
 Cybersecurity Analyst
 📍 Location:
 Canada (Remote | Hybrid | Onsite)</div></div></main></body></html>"""
+ALUM_URL = "https://www.linkedin.com/in/alum-fixture/"
+# Premium / InMail: the profile's Message is a link to LinkedIn's compose page (Subject + "Write a message")
+ALUM_PROFILE = """<!doctype html><html><head><title>Al Alumnus (fixture profile)</title></head><body><main><h1>Al Alumnus</h1>
+<a href="https://www.linkedin.com/messaging/compose/?profileUrn=urn%3Ali%3Afsd_profile%3AFIXTURE" aria-label="Message Al">Message</a></main></body></html>"""
+COMPOSE_PAGE = """<!doctype html><html><head><title>Messaging | LinkedIn</title></head><body><main><h2>New message</h2>
+<input name="subject" placeholder="Subject (optional)">
+<div class="msg-form__contenteditable" contenteditable="true" role="textbox" aria-label="Write a message..." style="min-height:40px"></div>
+<button id="send" onclick="window.sent = true">Send</button></main></body></html>"""
 REC_URL = "https://www.linkedin.com/in/rita-recruiter-fixture/"
 # a recruiter's profile, not connected: Connect is under More; Connect opens a dialog with "Add a note" (all fixtures)
 REC_PROFILE = """<!doctype html><html><head><title>Rita Recruiter (fixture profile)</title></head><body><main><h1>Rita Recruiter</h1>
@@ -159,6 +168,8 @@ try:
         ctx.route("https://www.linkedin.com/feed/update/urn:li:activity:7000000000000000001/", html(POST_PAGE))
         ctx.route("https://www.linkedin.com/in/hana-hirer-fixture/", html(PROFILE))
         ctx.route(REC_URL, html(REC_PROFILE))
+        ctx.route(ALUM_URL, html(ALUM_PROFILE))
+        ctx.route(re.compile(r"https://www\.linkedin\.com/messaging/compose/.*"), html(COMPOSE_PAGE))
         ctx.route(NEW_POST_URL, html(NEW_POST))
         ctx.route(NEW_LAYOUT_URL, html(NEW_LAYOUT))
 
@@ -262,6 +273,24 @@ try:
         ref = panel.input_value("#poster-msg")
         check(panel.input_value("#li-kind") == "referral" and ref == "Hi Al, I'm applying for the Cloud Security Analyst (Fixture) role at Fixture Dental Co. "
               "Would you be open to referring me? Thank you!", f"referral message: {ref!r}")
+        # the referral typed through LinkedIn's compose page (Premium / InMail): Message link followed, Subject + message typed
+        panel.evaluate("() => { window.__opened = ''; }")
+        panel.click("#btn-poster-type")
+        opened = panel.evaluate("() => window.__opened || ''")
+        check(opened.startswith(ALUM_URL + "#jh-li="), f"referral profile opened with the draft: {opened[:70]}")
+        alum = ctx.new_page()
+        alum.on("pageerror", lambda e: js_errors.append("compose: " + str(e)))
+        alum.goto(opened)
+        for _ in range(150):
+            if "/messaging/compose/" in alum.url and alum.evaluate("!!document.querySelector('.msg-form__contenteditable') && document.querySelector('.msg-form__contenteditable').textContent.length > 0"):
+                break
+            alum.wait_for_timeout(100)
+        body = alum.evaluate("(document.querySelector('.msg-form__contenteditable') || {}).textContent || ''")
+        subject = alum.evaluate("(document.querySelector('input[name=subject]') || {}).value || ''")
+        check("/messaging/compose/" in alum.url and body == ref, f"compose page: message typed: {alum.url[:60]} {body!r}")
+        check(subject == "Cloud Security Analyst (Fixture) at Fixture Dental Co", f"compose page: subject: {subject!r}")
+        check(not alum.evaluate("!!window.sent"), "compose page: Send NOT clicked")
+        alum.close()
         # Find recruiters: a LinkedIn people search for the company
         panel.evaluate("() => { window.__opened = ''; }")
         panel.click("#btn-li-recruiters")

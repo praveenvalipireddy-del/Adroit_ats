@@ -176,17 +176,39 @@
     }
   }
 
+  // LinkedIn's compose page / InMail (Premium): "Subject (optional)" gets the role when it is empty
+  const SUBJECT = ['input[name="subject"]', 'input[placeholder*="Subject" i]', 'input[aria-label*="subject" i]'];
+  function fillSubject() {
+    const j = draft.j || {};
+    const subject = j.title && !/^recruiter post$/i.test(j.title) ? `${j.title}${j.company ? ' at ' + j.company : ''}`.slice(0, 200) : '';
+    const box = find(SUBJECT);
+    if (box && subject && !box.value.trim() && typeInto(box, subject)) step(`Subject: ${subject}`);
+  }
+
   async function run() {
     steps.length = 0;
-    step('Opened the profile');
+    // a message box already open: LinkedIn's compose page (Message from a profile with Premium / InMail) or the message
+    // window - type straight into it
+    const onCompose = /^\/messaging\//.test(location.pathname);
+    step(onCompose ? 'Opened the message' : 'Opened the profile');
+    if (onCompose || find(MSG_BOX)) {
+      sentAs = 'message';
+      const box = await waitFor(MSG_BOX, 10000);
+      if (box) { fillSubject(); fill(box, 'message'); return; }
+      if (onCompose) { replaceLast('The message box did not show - click "Write a message", then Type it again.', 'err'); return; }
+    }
     if (draft.k === 'message') {
-      const msgBtn = profileButton(/^message\b/i);
+      // the profile's Message button, or LinkedIn's newer Message link that opens the compose page
+      const msgBtn = profileButton(/^message\b/i)
+        || [...document.querySelectorAll('main a[href*="/messaging/compose"], a[href*="/messaging/compose/?profileUrn"]')]
+          .filter(visible).find((a) => !a.closest('aside, header, nav, .msg-overlay-list-bubble')) || null;
       if (msgBtn) {
         sentAs = 'message';
-        msgBtn.click();   // opens LinkedIn's message box - it sends nothing
+        msgBtn.click();   // opens LinkedIn's message box (or its compose page) - it sends nothing
         step('Opening the message box…', 'todo');
         const box = await waitFor(MSG_BOX, 10000);
-        if (box) { fill(box, 'message'); return; }
+        if (box) { fillSubject(); fill(box, 'message'); return; }
+        if (msgBtn.tagName === 'A') return;          // the compose page is loading - the helper types there
         replaceLast('The message box did not open - click Message, then Type it again.', 'err');
         return;
       }

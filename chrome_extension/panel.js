@@ -167,7 +167,18 @@ async function saveJobs() {
 }
 
 // Is the page still the job we knew, further along (the form), or a new one?
+// A LinkedIn posting's own id: /jobs/view/<id>, ?currentJobId=<id> (the search view), or a post's link. Two different
+// ones are two jobs, even in the same tab (LinkedIn is browsed job after job in one tab).
+function linkedinPostingId(url) {
+  const u = String(url || '');
+  if (!/^https:\/\/([a-z]+\.)?linkedin\.com\//.test(u)) return '';
+  const m = u.match(/\/jobs\/view\/(?:[^/?#]*-)?(\d{6,})/) || u.match(/[?&]currentJobId=(\d+)/) || u.match(/\/(posts\/[^/?#]+|feed\/update\/[^/?#]+)/);
+  return m ? m[1] : '';
+}
+
 function continuesJob(known, read, openedByIt) {
+  const ka = linkedinPostingId(known.url), kb = linkedinPostingId(read.url);
+  if (ka && kb && ka !== kb) return false;
   const a = normTitle(known.title), b = normTitle(read.title);
   const sameHost = [hostOf(known.url), hostOf(known.formUrl)].includes(hostOf(read.url));
   if (a && a === b && (!sameHost || !known.company || !read.company || known.company === read.company)) return true;
@@ -250,7 +261,7 @@ async function readPage() {
     if (before) showJobState();
     renderJob(null, 'LinkedIn profile - outreach below');
     refreshStatus();
-    readPoster(tab);
+    readPoster(tab, null, seq);
     return;
   }
   try {
@@ -264,7 +275,7 @@ async function readPage() {
     if (st.jobKey !== before) showJobState();
     renderJob(st.job);
     refreshStatus();
-    readPoster(tab);
+    readPoster(tab, read, seq);                       // this page as read - not the job an apply flow carries over
   } catch (e) {
     if (seq !== st.readSeq) return;
     st.job = null;
@@ -387,19 +398,22 @@ async function rememberLiJob(job) {
   await chrome.storage.session.set({ jhLiJob: st.liJob });
 }
 
-async function readPoster(tab) {
+// job: what this tab's read found; seq: that read's number - an older, slower read never overwrites a newer page's job
+async function readPoster(tab, job, seq) {
   const card = $('poster-card');
   const onJob = tab && LI_JOB_PAGE.test(tab.url || '');
   const onProfile = tab && LI_PROFILE_PAGE.test(tab.url || '');
   if (!st.liJob) st.liJob = (await chrome.storage.session.get('jhLiJob')).jhLiJob || null;
+  if (seq != null && seq !== st.readSeq) return;
   if (!st.cid || !(onJob || (onProfile && st.liJob))) { card.hidden = true; st.liPeople = null; return; }
-  if (onJob && st.job && st.job.title) await rememberLiJob(st.job);
+  if (onJob && job) await rememberLiJob(job);                 // a post without a readable role still replaces the last job
   let people = null;
   try {
     await inject(tab.id, false);
     const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => (window.JH && window.JH.readLinkedInPeople ? window.JH.readLinkedInPeople() : null) });
     people = r && r.result;
   } catch (e) { people = null; }
+  if (seq != null && seq !== st.readSeq) return;
   st.liPeople = people || {};
   st.liTab = tab;
   card.hidden = false;
@@ -430,7 +444,7 @@ $('btn-poster-type').addEventListener('click', async () => {
   if (!text) { flash('Write the message first.', true); return; }
   const job = st.liJob || {};
   const draft = { c: st.cid, k: 'message', w: $('li-kind').value, m: text, n: pick.name || '',
-                  j: { title: job.title || '', company: job.company || '', url: job.url || '' } };
+                  j: { title: job.title || 'Recruiter post', company: job.company || '', url: job.url || '' } };
   const here = await targetTab();
   if (here && LI_PROFILE_PAGE.test(here.url || '') && here.url.split(/[?#]/)[0].replace(/\/?$/, '/') === pick.url) {
     // the person's profile is the page open now: type here

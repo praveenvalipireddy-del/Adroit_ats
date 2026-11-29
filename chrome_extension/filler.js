@@ -5,7 +5,7 @@
 //   JH.clearMarks()
 // It never submits the form. Filled fields get a green outline, AI answers amber, required fields left empty red.
 (() => {
-  if (window.JH && window.JH.version === 10) return;
+  if (window.JH && window.JH.version === 11) return;
 
   const GREEN = '#16a34a', AMBER = '#f59e0b', RED = '#dc2626';
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -64,6 +64,26 @@
     return a || '';
   }
 
+  function postRole() {
+    const box = document.querySelector('.feed-shared-update-v2__description, .update-components-text, [data-test-id="main-feed-activity-card__commentary"], article, main') || document.body;
+    const text = (box.innerText || '').replace(/\r/g, '');
+    const lines = text.split('\n').map((l) => norm(l.replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/gu, ''))).filter(Boolean);
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(/^(position|role|job title|title|opening)\s*:\s*(.*)$/i);
+      if (m) {
+        const v = m[2] || lines[i + 1] || '';
+        if (v && v.length < 90) return v;
+      }
+    }
+    const head = lines.find((l) => /hiring|opening|looking for/i.test(l) && /\|/.test(l));
+    if (head) {
+      const part = head.split('|').map(norm).find((x) => x && !/hiring|opening|looking for|urgent|immediate|remote|hybrid|onsite|^(usa?|canada|india|ca|us)$/i.test(x));
+      if (part && part.length < 90) return part;
+    }
+    const m2 = text.match(/hiring (?:an? |for (?:an? )?)?([A-Z][A-Za-z/&+ .-]{3,60}?)(?: in | for |\.|,|\n| -)/);
+    return m2 ? norm(m2[1]) : '';
+  }
+
   function readJob() {
     const job = { url: location.href, title: '', company: '', location: '', description: '' };
     for (const s of document.querySelectorAll('script[type="application/ld+json"]')) {
@@ -104,6 +124,10 @@
     if (!job.description || job.description.length < 60) {
       const main = document.querySelector('main, [role="main"], #content, .content, article, #app_body') || document.body;
       job.description = (main.innerText || '').trim();
+    }
+    if (/(^|\.)linkedin\.com$/.test(location.hostname) && /^\/(feed\/update|posts)\//.test(location.pathname)) {
+      job.title = postRole() || '';
+      job.company = '';                                // a recruiter's post: the employer is usually not named
     }
     job.title = cleanTitle(job.title).slice(0, 200);
     job.description = job.description.slice(0, 20000);
@@ -493,14 +517,33 @@
     return name ? { name: name.slice(0, 100), title: title.slice(0, 140), url: profileUrl(link.href) } : null;
   }
 
+  // A post's author. /posts/<author's profile id>_<post words>-share-<id>/ names the author's profile itself - reliable
+  // whatever LinkedIn's layout, and never the viewer's own profile card beside the post. Else the post's actor block.
+  function postAuthor() {
+    const m = location.pathname.match(/^\/posts\/([a-z0-9-]+?)_[^/]+/i);
+    if (m) {
+      const url = `https://www.linkedin.com/in/${m[1]}/`;
+      const link = Array.from(document.querySelectorAll('a[href*="/in/"]')).find((a) => profileUrl(a.href).toLowerCase() === url.toLowerCase());
+      let name = '';
+      let title = '';
+      if (link) {
+        const person = personFrom(link.closest('div, article') || link, link);
+        if (person) { name = person.name; title = person.title; }
+        if (!name) name = norm((link.innerText || '').split('\n')[0]);
+      }
+      // nothing on the page names them: the profile id itself ("shrushtiba-gohil-62a6aa287" -> "Shrushtiba Gohil")
+      if (!name) name = m[1].split('-').filter((w) => !/\d/.test(w)).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+      return { name: name.slice(0, 100), title: title.slice(0, 140), url };
+    }
+    const actor = document.querySelector('.update-components-actor, .feed-shared-actor, [data-view-name="feed-actor"]');
+    const link = actor && actor.querySelector('a[href*="/in/"]');
+    return link ? personFrom(actor, link) : null;
+  }
+
   function readPoster() {
     if (!/(^|\.)linkedin\.com$/.test(location.hostname)) return null;
     // a single post (LinkedIn recruiter posts): the author
-    if (/^\/(feed\/update|posts)\//.test(location.pathname)) {
-      const actor = document.querySelector('.update-components-actor, .feed-shared-actor, [data-view-name="feed-actor"]');
-      const link = actor && actor.querySelector('a[href*="/in/"]');
-      return link ? personFrom(actor, link) : null;
-    }
+    if (/^\/(feed\/update|posts)\//.test(location.pathname)) return postAuthor();
     // a job page: the "Meet the hiring team" box
     const heads = Array.from(document.querySelectorAll('h1, h2, h3, h4, span, div, p')).filter((h) => h.children.length <= 1 && POSTER_HEAD.test(norm(h.textContent)));
     for (const h of heads) {
@@ -730,6 +773,6 @@
     return { clicked: true, text: b.text };
   }
 
-  window.JH = { version: 10, fillLists, readPoster, readLinkedInPeople, readJob, fill, fillAnswers, markUnanswered, clearMarks, clickApply, clickNext, hasNext, formFieldCount,
+  window.JH = { version: 11, fillLists, readPoster, readLinkedInPeople, readJob, fill, fillAnswers, markUnanswered, clearMarks, clickApply, clickNext, hasNext, formFieldCount,
     _keyFor: keyFor, _labelOf: labelOf, _resumeInput: resumeInput };
 })();

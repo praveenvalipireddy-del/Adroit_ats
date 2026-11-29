@@ -77,7 +77,7 @@ check(anon.post("/api/ext/linkedin-messaged", json={"candidate_id": C, "job": JO
 
 # ---- 2 + 3. browser
 z = client.get("/extension/jobhunt-autofill.zip")
-check(json.loads(zipfile.ZipFile(io.BytesIO(z.data)).read("jobhunt-autofill/manifest.json"))["version"] == "1.7.0", "extension version 1.7.0")
+check(json.loads(zipfile.ZipFile(io.BytesIO(z.data)).read("jobhunt-autofill/manifest.json"))["version"] == "1.7.1", "extension version 1.7.1")
 with socket.socket() as sk:
     sk.bind(("127.0.0.1", 0))
     port = sk.getsockname()[1]
@@ -106,6 +106,18 @@ NO_POSTER_PAGE = JOB_PAGE.replace('<section class="job-details-people-who-can-he
 POST_PAGE = """<!doctype html><html><head><title>Post | LinkedIn</title></head><body><main>
 <div class="update-components-actor"><a href="https://www.linkedin.com/in/rex-recruiter-fixture/"><span aria-hidden="true">Rex Recruiter</span></a>
 <span>Technical Recruiter at Fixture Staffing</span></div><p>Hiring a Cyber Security Analyst (fixture post).</p></main></body></html>"""
+NEW_POST_URL = "https://www.linkedin.com/posts/shru-fixture-62a6aa287_immediate-hiring-cybersecurity-analyst-share-7532099506826371072-SmCA/"
+# LinkedIn's newer post page: the viewer's own profile card on the left (never the author), no actor classes
+NEW_POST = """<!doctype html><html><head><title>Post | LinkedIn</title></head><body><main>
+<aside><a href="https://www.linkedin.com/in/vijay-own-fixture/"><strong>Vijay Ownprofile</strong></a><div>Cyber Security Engineer</div></aside>
+<div class="post"><div><a href="https://www.linkedin.com/in/shru-fixture-62a6aa287/"><span>Shru Fixture</span></a>
+<div>Business Development Executive | US &amp; Canada Market Outreach</div><div>1d</div></div>
+<div class="text">🔐 Immediate Hiring | Cybersecurity Analyst | Canada
+We are actively hiring Cybersecurity Analysts across Canada (labelled fixture post).
+💼 Position:
+Cybersecurity Analyst
+📍 Location:
+Canada (Remote | Hybrid | Onsite)</div></div></main></body></html>"""
 REC_URL = "https://www.linkedin.com/in/rita-recruiter-fixture/"
 # a recruiter's profile, not connected: Connect is under More; Connect opens a dialog with "Add a note" (all fixtures)
 REC_PROFILE = """<!doctype html><html><head><title>Rita Recruiter (fixture profile)</title></head><body><main><h1>Rita Recruiter</h1>
@@ -146,6 +158,7 @@ try:
         ctx.route("https://www.linkedin.com/feed/update/urn:li:activity:7000000000000000001/", html(POST_PAGE))
         ctx.route("https://www.linkedin.com/in/hana-hirer-fixture/", html(PROFILE))
         ctx.route(REC_URL, html(REC_PROFILE))
+        ctx.route(NEW_POST_URL, html(NEW_POST))
         ctx.route(NEW_LAYOUT_URL, html(NEW_LAYOUT))
 
         # -- 2. the poster reader (filler.js) on fixture pages
@@ -164,6 +177,16 @@ try:
         pg.add_script_tag(path=filler)
         p = pg.evaluate("window.JH.readPoster()")
         check(p and p["name"] == "Rex Recruiter" and p["url"] == "https://www.linkedin.com/in/rex-recruiter-fixture/", f"post: its author: {p}")
+        pg.goto(NEW_POST_URL)
+        pg.add_script_tag(path=filler)
+        p = pg.evaluate("window.JH.readPoster()")
+        check(p == {"name": "Shru Fixture", "title": "Business Development Executive | US & Canada Market Outreach",
+                    "url": "https://www.linkedin.com/in/shru-fixture-62a6aa287/"}, f"newer post page: the author from the post's link, never the viewer: {p}")
+        j = pg.evaluate("window.JH.readJob()")
+        check(j["title"] == "Cybersecurity Analyst" and j["company"] == "", f"the post's role: {j['title']!r} / {j['company']!r}")
+        pg.evaluate("() => document.querySelectorAll('a').forEach(a => a.remove())")
+        p = pg.evaluate("window.JH.readPoster()")
+        check(p and p["name"] == "Shru Fixture" and p["url"].endswith("/in/shru-fixture-62a6aa287/"), f"no author link on the page: name from the profile id: {p}")
         pg.goto(NEW_LAYOUT_URL)
         pg.add_script_tag(path=filler)
         j = pg.evaluate("window.JH.readJob()")
@@ -244,6 +267,29 @@ try:
         opened = panel.evaluate("() => window.__opened || ''")
         check(opened.startswith("https://www.linkedin.com/search/results/people/?keywords=Fixture%20Dental%20Co%20recruiter"), f"recruiter search: {opened}")
 
+        # the newer post page in the real extension: the author offered as the poster, the role in the message
+        job_page.goto(NEW_POST_URL)
+        job_page.bring_to_front()
+        for _ in range(100):
+            if "Shru Fixture" in panel.inner_text("#li-people"):
+                break
+            panel.wait_for_timeout(100)
+        post_msg = panel.input_value("#poster-msg")
+        check("Job poster" in panel.inner_text("#li-people") and "Vijay Ownprofile" not in panel.inner_text("#li-people")
+              and post_msg == "Hi Shru, I saw your posting for the Cybersecurity Analyst role. I'm interested in this position and would love to connect. Thank you!",
+              f"post card: {panel.inner_text('#li-people')!r} / {post_msg!r}")
+        job_page.goto(JOB2_URL)                 # back to the job the recruiter message below is about
+        job_page.bring_to_front()
+        for _ in range(100):
+            if "Hana Hirer" in panel.inner_text("#li-people"):
+                break
+            panel.wait_for_timeout(100)
+
+        for _ in range(50):
+            if "Cloud Security Analyst" in panel.inner_text("#job-title"):
+                break
+            panel.wait_for_timeout(100)
+        check("Cloud Security Analyst" in panel.inner_text("#job-title"), f"another LinkedIn posting in the same tab is another job: {panel.inner_text('#job-title')!r}")
         # a recruiter's profile opened afterwards: offered with the recruiter message; Connect -> Add a note opened, typed, not sent
         job_page.goto(REC_URL)
         job_page.bring_to_front()

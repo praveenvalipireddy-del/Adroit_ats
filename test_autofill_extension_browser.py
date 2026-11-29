@@ -601,7 +601,7 @@ try:
         page.fill("input[name=password]", PW)
         page.click("button[type=submit]")
         page.wait_for_url("**/dashboard**")
-        check("app.js?v=5.99.31" in page.content(), "cache-buster not bumped to 5.99.31")
+        check("app.js?v=5.99.32" in page.content(), "cache-buster not bumped to 5.99.32")
         page.click("#nav-extension")
         page.wait_for_selector("#modal-extension", state="visible")
         page.click("#btn-ext-key")
@@ -615,7 +615,7 @@ try:
         else:
             page.click("#af-section summary")
             check(page.input_value("[data-af=linkedin_url]") == "https://www.linkedin.com/in/karun-fixturetest", "saved answers shown")
-            check(page.input_value("[data-af=work_authorized]") == "Yes", "yes/no shown")
+            check(page.input_value("[data-af=work_authorized_us]") == "Yes", "the old yes/no answer shows on the home (US) row of the table")
             page.fill("[data-af=university]", "Fixture State University")
             shots["form_dash"] = os.path.join(tmp_dir, "consultant_form.png")
             page.screenshot(path=shots["form_dash"])

@@ -140,7 +140,7 @@ try:
         page.fill("input[name=password]", PW)
         page.click("button[type=submit]")
         page.wait_for_url("**/dashboard**")
-        check("app.js?v=5.99.31" in page.content(), "cache-buster not bumped to 5.99.31")
+        check("app.js?v=5.99.32" in page.content(), "cache-buster not bumped to 5.99.32")
         page.click("a.nav-item[data-tab=jobs]")
         check(page.input_value("#filter-job-type") == "", "default: All types, same as Matched jobs")
         page.fill("#filter-query", "Typetest")

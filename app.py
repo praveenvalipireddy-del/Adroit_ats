@@ -585,7 +585,8 @@ def api_consultant_detail(candidate_id):
             if key in data:
                 update_fields[key] = data[key]
         if "autofill_answers" in data:     # the Chrome extension's answers (autofill.AUTOFILL_FIELDS)
-            update_fields["autofill_answers"] = json.dumps(autofill.clean_answers(data.get("autofill_answers") or {}))
+            country = data.get("country") or (models.get_candidate_by_id(candidate_id) or {}).get("country") or ""
+            update_fields["autofill_answers"] = json.dumps(autofill.mirror_home(autofill.clean_answers(data.get("autofill_answers") or {}), country))
         if "country" in update_fields:
             team_problem = _team_country_problem(user, update_fields["country"])
             if team_problem:
@@ -3278,7 +3279,7 @@ def api_ext_answers():
     cand = _ext_consultant(user, data.get("candidate_id"))
     if not cand:
         return jsonify({"error": "Consultant not found"}), 404
-    questions = autofill.clean_questions(data.get("questions"))
+    questions = [q for q in autofill.clean_questions(data.get("questions")) if not autofill.AUTH_QUESTION.search(q["label"])]
     if not questions:
         return jsonify({"answers": {}, "reused": []})
     # answers this consultant already gave on an earlier form: reused, only the new questions go to the AI

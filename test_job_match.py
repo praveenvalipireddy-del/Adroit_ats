@@ -152,7 +152,7 @@ try:
         page.fill("input[name=password]", PW)
         page.click("button[type=submit]")
         page.wait_for_url("**/dashboard**")
-        check("app.js?v=5.99.31" in page.content(), "cache-buster not bumped to 5.99.31")
+        check("app.js?v=5.99.32" in page.content(), "cache-buster not bumped to 5.99.32")
         page.locator(".cons-card:has-text('Kai Matchfixture')").first.click()
         page.wait_for_selector("#cons-jobs-list .cons-job", timeout=15000)
         cards = page.locator("#cons-jobs-list .cons-job")

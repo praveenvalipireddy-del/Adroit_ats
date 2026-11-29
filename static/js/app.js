@@ -483,8 +483,6 @@ const AF_FIELDS = [
     ['state', 'State / province', 'text', 'e.g. TX'],
     ['postal_code', 'ZIP / postal code', 'text', ''],
     ['current_company', 'Current / last employer', 'text', ''],
-    ['work_authorized', "Authorized to work in the job's country?", 'yesno', ''],
-    ['needs_sponsorship', 'Will need visa sponsorship?', 'yesno', ''],
     ['willing_to_relocate', 'Willing to relocate?', 'yesno', ''],
     ['notice_period', 'Notice period / earliest start', 'text', 'e.g. 30 days / Immediate'],
     ['current_ctc', 'Current CTC / salary', 'text', 'e.g. 18 LPA'],
@@ -502,12 +500,33 @@ const AF_FIELDS = [
     ['notes_for_ai', 'Anything else the AI may use for questions (facts only)', 'area', 'e.g. Open to contract and C2C; prefers remote; AWS certified (2023)'],
 ];
 
+// Work authorization by country: the extension answers with the job's country's row ("" = Not set = left for the person).
+// The old single answers stand for the home country until its row is set.
+const WA_COUNTRIES = [['United States', 'us'], ['Canada', 'ca'], ['India', 'in']];
+function waHomeCode(country) { return { India: 'in', Canada: 'ca' }[country] || 'us'; }
+function workAuthTable(a, homeCountry, attr, extraClass = '') {
+    const home = waHomeCode(homeCountry);
+    const sel = (key, legacy, code, label) => {
+        const v = a[`${key}_${code}`] || (code === home ? a[key] || '' : '');
+        return `<label class="wa-cell"><span class="sr-only">${label}</span><select class="form-control${extraClass ? ' ' + extraClass : ''}${v ? '' : ' wa-unset'}" ${attr(`${key}_${code}`)}>` +
+            ['', 'Yes', 'No'].map(o => `<option value="${o}" ${v === o ? 'selected' : ''}>${o || 'Not set'}</option>`).join('') + '</select></label>';
+    };
+    return `<div class="wa-box"><div class="wa-title">Work authorization by country</div>
+        <div class="wa-hint">The extension answers "authorized to work" and "sponsorship" questions with the row for the job's country. <b>Not set</b> = left for you on that country's forms.</div>
+        <table class="wa-table"><thead><tr><th scope="col">Country</th><th scope="col">Authorized to work?</th><th scope="col">Will need sponsorship?</th></tr></thead><tbody>` +
+        WA_COUNTRIES.map(([name, code]) => `<tr><td><b>${name}</b>${code === home ? ' <span class="wa-home">Home</span>' : ''}</td>
+            <td>${sel('work_authorized', true, code, `${name}: authorized to work`)}</td><td>${sel('needs_sponsorship', true, code, `${name}: will need sponsorship`)}</td></tr>`).join('') +
+        '</tbody></table></div>';
+}
+
 function renderAutofillFields(answers) {
     const box = document.getElementById('af-fields');
     if (!box) return;
     let a = answers || {};
     if (typeof a === 'string') { try { a = JSON.parse(a || '{}'); } catch (e) { a = {}; } }
-    box.innerHTML = AF_FIELDS.map(([key, label, kind, ph]) => {
+    box.dataset.answers = JSON.stringify(a);
+    const country = document.getElementById('c-country')?.value || 'United States';
+    box.innerHTML = workAuthTable(a, country, (k) => `data-af="${k}"`) + AF_FIELDS.map(([key, label, kind, ph]) => {
         const v = escapeHtml(a[key] || '');
         let input;
         if (kind === 'yesno') {
@@ -9025,7 +9044,9 @@ async function indivLoadProfile() {
     set('mp-country', c.country); set('mp-location', c.location); set('mp-visa', c.visa_status);
     set('mp-exp', c.experience_years); set('mp-skills', c.primary_skills); set('mp-summary', c.resume_summary);
     const ans = indivAnswers(c);
-    document.querySelectorAll('.mp-answer').forEach(el => { el.value = ans[el.dataset.key] || ''; });
+    const wa = document.getElementById('mp-workauth');
+    if (wa) wa.innerHTML = workAuthTable(ans, c.country || 'United States', (k) => `data-key="${k}"`, 'mp-answer');
+    document.querySelectorAll('.mp-answer').forEach(el => { if (el.tagName !== 'SELECT') el.value = ans[el.dataset.key] || ''; });
     const rn = document.getElementById('mp-resume-name');
     if (rn) rn.textContent = c.resume_filename || 'No resume yet';
     const download = document.getElementById('mp-resume-download');
@@ -9105,3 +9126,10 @@ async function indivSaveTailored() {
         showToast(err.message, 'error', 6000);
     } finally { btn.disabled = false; }
 }
+
+// the consultant form's Country decides the "Home" row of the work-authorization table
+document.addEventListener('change', (e) => {
+    if (!e.target || e.target.id !== 'c-country' || !document.getElementById('af-fields')) return;
+    const kept = Object.assign(JSON.parse(document.getElementById('af-fields').dataset.answers || '{}'), readAutofillFields());
+    renderAutofillFields(kept);
+});

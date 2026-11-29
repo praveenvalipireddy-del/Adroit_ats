@@ -5,7 +5,7 @@
 //   JH.clearMarks()
 // It never submits the form. Filled fields get a green outline, AI answers amber, required fields left empty red.
 (() => {
-  if (window.JH && window.JH.version === 12) return;
+  if (window.JH && window.JH.version === 13) return;
 
   const GREEN = '#16a34a', AMBER = '#f59e0b', RED = '#dc2626';
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -451,7 +451,7 @@
       const label = norm(textOf(box.querySelector('label, legend'))).replace(/\*/g, '').trim();
       const key = label ? keyFor(label) : null;
       if (!key) continue;
-      const value = key === 'phone_country' ? (p.phone_country || p.country) : p[key];
+      const value = key === 'phone_country' ? (p.phone_country || p.country) : profileValue(p, key, label);
       if (!value) continue;
       const isCountry = COUNTRY_KEYS.has(key);
       const pick = (opts) => (isCountry ? pickCountry(opts, value) : pickOption(opts, value));
@@ -630,7 +630,12 @@
       const label = el.getAttribute('data-jh-label') || '';
       if (comboValue(el)) continue;                   // chosen already
       const key = el.getAttribute('data-jh-key') || '';
-      const value = key === 'phone_country' ? (p.phone_country || p.country) : (key ? p[key] : '');
+      const value = key === 'phone_country' ? (p.phone_country || p.country) : (key ? profileValue(p, key, label) : '');
+      if (AUTH_KEYS.has(key) && !value) {
+        mark(el, RED, 'Work authorization for this country is not set in Job Hunt');
+        out.needsYou.push(label.slice(0, 80));
+        continue;
+      }
       try {
         if (value && await pickCombo(el, value, COUNTRY_KEYS.has(key))) {
           mark(el, GREEN, `Filled by Job Hunt (${key})`);
@@ -670,6 +675,23 @@
     }
     return out;
   }
+
+  // ---------------- work authorization by country: the row of the country the question names, else the job's country,
+  // else the home country. "" = Not set: the question is left for the person (never the AI, never a saved answer).
+  const AUTH_KEYS = new Set(['work_authorized', 'needs_sponsorship']);
+  function countryNamed(label) {
+    const l = String(label || '').toLowerCase();
+    if (/united states|\bu\.\s?s\.|\busa\b|america/.test(l)) return 'United States';     // "U.S." - but not "us" ("work for us")
+    if (/canada|canadian/.test(l)) return 'Canada';
+    if (/\bindia\b|indian/.test(l)) return 'India';
+    return '';
+  }
+  function authValue(p, key, label) {
+    if (!p.work_auth) return p[key] || '';                       // an older Job Hunt: the single answer
+    const row = p.work_auth[countryNamed(label) || p.job_country || p.home_country] || {};
+    return (key === 'work_authorized' ? row.authorized : row.sponsorship) || '';
+  }
+  const profileValue = (p, key, label) => (AUTH_KEYS.has(key) ? authValue(p, key, label) : p[key]);
 
   // ---------------- the main fill
   function fill(profile, resume) {
@@ -719,8 +741,13 @@
         const box = el.closest('fieldset') || el.closest('[role="radiogroup"]') || el.parentElement?.parentElement || el.parentElement;
         if (group.some((r) => r.checked)) continue;
         const key = keyFor(q);
-        const val = key ? p[key] : '';
+        const val = key ? profileValue(p, key, q) : '';
         const m = val ? pickOption(opts, val) : null;
+        if (!m && AUTH_KEYS.has(key)) {
+          mark(box, RED, 'Work authorization for this country is not set in Job Hunt');
+          result.needsYou.push(q.slice(0, 80));
+          continue;
+        }
         if (m && el.type === 'radio') {
           check(m.el);
           mark(box, GREEN, `Filled by Job Hunt (${key})`);
@@ -745,8 +772,13 @@
       const wrongCountry = hasValue && el.tagName === 'SELECT' && COUNTRY_KEYS.has(key) && !!p.country
         && !sameCountry(textOf(el.selectedOptions[0]), p.country);
       if (hasValue && !wrongCountry) continue;
-      let val = key ? p[key] : '';
+      let val = key ? profileValue(p, key, label) : '';
       if (key === 'phone_country') val = el.tagName === 'SELECT' ? p.phone_country : p.phone_dial;
+      if (AUTH_KEYS.has(key) && !val && !(el.getAttribute('role') === 'combobox' || el.getAttribute('aria-autocomplete') === 'list')) {
+        mark(el, RED, 'Work authorization for this country is not set in Job Hunt');
+        result.needsYou.push(label.split(' | ')[0].slice(0, 80));
+        continue;
+      }
       if (key === 'full_name' && !val) val = [p.first_name, p.last_name].filter(Boolean).join(' ');
 
       if (el.tagName === 'SELECT') {
@@ -868,6 +900,6 @@
     return { clicked: true, text: b.text };
   }
 
-  window.JH = { version: 12, fillCombos, readAnswers, fillLists, readPoster, readLinkedInPeople, readJob, fill, fillAnswers, markUnanswered, clearMarks, clickApply, clickNext, hasNext, formFieldCount,
+  window.JH = { version: 13, authValue, fillCombos, readAnswers, fillLists, readPoster, readLinkedInPeople, readJob, fill, fillAnswers, markUnanswered, clearMarks, clickApply, clickNext, hasNext, formFieldCount,
     _keyFor: keyFor, _labelOf: labelOf, _resumeInput: resumeInput };
 })();

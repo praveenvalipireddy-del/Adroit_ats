@@ -126,7 +126,7 @@ try:
         web.fill("input[name=password]", PW)
         web.click("button[type=submit]")
         web.wait_for_url("**/dashboard**")
-        check("app.js?v=5.99.31" in web.content(), "cache-buster not bumped to 5.99.31")
+        check("app.js?v=5.99.32" in web.content(), "cache-buster not bumped to 5.99.32")
         card = web.evaluate(f"jobCardHtml({{id: {jid}, title: 'Senior Security Analyst', url: '{SITE_URL}'}}, null, {{id: {C2}}})")
         check(f'data-jh-apply="1" data-job-id="{jid}" data-cand-id="{C2}"' in card, "Apply on site carries the job and the consultant")
         for _ in range(50):                       # jh_site.js is registered for this site when the extension connected

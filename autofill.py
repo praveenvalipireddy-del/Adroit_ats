@@ -34,8 +34,15 @@ AUTOFILL_FIELDS = {
     "state": ("State / province", 100),
     "postal_code": ("ZIP / postal code", 20),
     "current_company": ("Current / last employer", 150),
-    "work_authorized": ("Authorized to work in the job's country? (Yes / No)", 10),
-    "needs_sponsorship": ("Will need visa sponsorship? (Yes / No)", 10),
+    "work_authorized": ("Authorized to work in the home country? (Yes / No)", 10),
+    "needs_sponsorship": ("Will need visa sponsorship in the home country? (Yes / No)", 10),
+    # work authorization per country (the extension answers with the job's country's row; empty = left for the person)
+    "work_authorized_us": ("United States: authorized to work? (Yes / No)", 10),
+    "needs_sponsorship_us": ("United States: will need sponsorship? (Yes / No)", 10),
+    "work_authorized_ca": ("Canada: authorized to work? (Yes / No)", 10),
+    "needs_sponsorship_ca": ("Canada: will need sponsorship? (Yes / No)", 10),
+    "work_authorized_in": ("India: authorized to work? (Yes / No)", 10),
+    "needs_sponsorship_in": ("India: will need sponsorship? (Yes / No)", 10),
     "willing_to_relocate": ("Willing to relocate? (Yes / No)", 10),
     "notice_period": ("Notice period / earliest start", 100),
     "current_ctc": ("Current CTC / salary", 100),
@@ -52,7 +59,39 @@ AUTOFILL_FIELDS = {
     "disability": ("Disability status (voluntary)", 100),
     "notes_for_ai": ("Anything else the AI may use for questions (facts only)", 1500),
 }
-YES_NO_KEYS = ("work_authorized", "needs_sponsorship", "willing_to_relocate", "f2f_ready")
+AUTH_COUNTRIES = {"United States": "us", "Canada": "ca", "India": "in"}
+YES_NO_KEYS = ("work_authorized", "needs_sponsorship", "willing_to_relocate", "f2f_ready") + tuple(
+    f"{k}_{c}" for c in AUTH_COUNTRIES.values() for k in ("work_authorized", "needs_sponsorship"))
+# questions about work authorization / sponsorship: answered only from the profile's table, never by the AI or a
+# saved answer (a wrong "Yes" there is a false statement on an application)
+AUTH_QUESTION = re.compile(r"authori[sz]ed to work|legally (authori[sz]ed|eligible|permitted|able) to work|eligible to work|right to work|"
+                           r"work authori[sz]ation|sponsor|work permit|visa status|immigration status", re.I)
+
+
+def home_country(cand: Dict) -> str:
+    c = (cand.get("country") or "").strip().lower()
+    return "India" if c == "india" else "Canada" if c == "canada" else "United States"
+
+
+def work_auth(cand: Dict, answers: Dict[str, str]) -> Dict[str, Dict[str, str]]:
+    """{country: {"authorized", "sponsorship"}} - the country's own answer, else (home country only) the old single answer."""
+    home = home_country(cand)
+    out = {}
+    for name, code in AUTH_COUNTRIES.items():
+        own_a, own_s = answers.get(f"work_authorized_{code}", ""), answers.get(f"needs_sponsorship_{code}", "")
+        out[name] = {"authorized": own_a or (answers.get("work_authorized", "") if name == home else ""),
+                     "sponsorship": own_s or (answers.get("needs_sponsorship", "") if name == home else "")}
+    return out
+
+
+def mirror_home(answers: Dict[str, str], country: str) -> Dict[str, str]:
+    """The home country's row also fills the old single answers (an older extension reads only those)."""
+    code = AUTH_COUNTRIES[home_country({"country": country})]
+    out = dict(answers)
+    for k in ("work_authorized", "needs_sponsorship"):
+        if out.get(f"{k}_{code}"):
+            out[k] = out[f"{k}_{code}"]
+    return out
 DECLINE = "Decline to self-identify"
 
 
@@ -133,7 +172,9 @@ def city_from_location(loc: str) -> str:
 
 def missing(cand: Dict) -> List[str]:
     a = load_answers(cand)
-    have = dict(a, city=a.get("city") or city_from_location(cand.get("location") or ""))
+    home = work_auth(cand, a)[home_country(cand)]
+    have = dict(a, city=a.get("city") or city_from_location(cand.get("location") or ""),
+                work_authorized=home["authorized"], needs_sponsorship=home["sponsorship"])
     return [AUTOFILL_FIELDS[k][0] for k in WANTED if not have.get(k)]
 
 
@@ -167,6 +208,19 @@ def profile(cand: Dict, resume_filename: str = "") -> Dict:
     for k in ("gender", "race", "veteran", "disability"):
         p.setdefault(k, DECLINE)
     out = {k: v for k, v in p.items() if v}
+    home = home_country(cand)
+    table = work_auth(cand, a)
+    out["home_country"] = home
+    out["work_auth"] = table
+    for k in [k for k in out if k.startswith(("work_authorized_", "needs_sponsorship_"))]:
+        del out[k]
+    # the home row stands in for the old single answers (shown in the panel; an older extension fills them)
+    out.pop("work_authorized", None)
+    out.pop("needs_sponsorship", None)
+    if table[home]["authorized"]:
+        out["work_authorized"] = table[home]["authorized"]
+    if table[home]["sponsorship"]:
+        out["needs_sponsorship"] = table[home]["sponsorship"]
     out["resume_filename"] = resume_filename or ""
     return out
 
@@ -313,7 +367,7 @@ def save_answers(conn, candidate_id: int, items) -> int:
         q = re.sub(r"\s+", " ", str(it.get("question") or "")).strip()[:400]
         a = str(it.get("answer") or "").strip()[:3000]
         key = norm_question(q)
-        if len(key) < 4 or not a:
+        if len(key) < 4 or not a or AUTH_QUESTION.search(q):
             continue
         data[key] = {"q": q, "a": a, "at": now}
         n += 1
@@ -336,6 +390,8 @@ def reuse_saved(saved: Dict[str, Dict], questions: List[Dict]):
     used only when it is still one of the options."""
     answers, rest = {}, []
     for q in questions:
+        if AUTH_QUESTION.search(q["label"]):
+            continue                      # work authorization: from the profile's table only
         hit = saved.get(norm_question(q["label"]))
         val = (hit or {}).get("a") or ""
         if val and q["options"]:

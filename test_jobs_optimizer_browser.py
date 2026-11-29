@@ -177,7 +177,7 @@ try:
         page.fill("input[name=password]", PASSWORD)
         page.click("button[type=submit]")
         page.wait_for_url("**/dashboard**")
-        check("app.js?v=5.99.31" in page.content(), "cache-buster not bumped to 5.99.31")
+        check("app.js?v=5.99.32" in page.content(), "cache-buster not bumped to 5.99.32")
 
         # 1. Browse Jobs on Karun (not the first consultant)
         page.click("a.nav-item[data-tab=candidates]")

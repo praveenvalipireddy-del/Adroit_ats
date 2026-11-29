@@ -132,7 +132,9 @@ async function loadProfile() {
     const p = d.profile;
     showResumeName();
     const rows = [['Name', p.full_name], ['Email', p.email], ['Phone', p.phone], ['LinkedIn', p.linkedin_url], ['Location', p.location],
-      ['Work authorization', p.visa_status], ['Authorized to work', p.work_authorized], ['Needs sponsorship', p.needs_sponsorship],
+      ['Work authorization', p.visa_status],
+      ...Object.entries(p.work_auth || {}).map(([c, r]) => [`Authorized / sponsorship (${c}${c === p.home_country ? ', home' : ''})`,
+        r.authorized || r.sponsorship ? `${r.authorized || 'not set'} / ${r.sponsorship || 'not set'}` : 'Not set - left for you']),
       ['Experience', p.years_experience ? p.years_experience + ' years' : ''], ['Rate / salary', p.expected_salary], ['Notice period', p.notice_period], ['Current CTC', p.current_ctc], ['F2F interview', p.f2f_ready],
       ['Relocate', p.willing_to_relocate], ['Degree', [p.highest_degree, p.field_of_study].filter(Boolean).join(', ')], ['University', p.university]];
     $('info-box').innerHTML = rows.map(([k, v]) => `<div class="kv"><span>${k}</span><b>${esc(v || '—')}</b></div>`).join('') +
@@ -757,6 +759,24 @@ function flash(text, bad) {
   setTimeout(() => { h.textContent = 'Reads this page and fills the application form. You check it and click Submit.'; h.style.color = ''; }, 4000);
 }
 
+// ------------------------------------------------------------- the job's country (work authorization by country)
+const CA_PLACE = /\b(canada|ontario|quebec|qu[eé]bec|british columbia|alberta|manitoba|saskatchewan|nova scotia|new brunswick|newfoundland|toronto|vancouver|montr[eé]al|calgary|ottawa|edmonton|mississauga|winnipeg|brampton|markham|waterloo)\b|,\s*(on|bc|qc|ab|mb|sk|ns|nb|nl|pe)\b/i;
+const IN_PLACE = /\b(india|bengaluru|bangalore|hyderabad|chennai|pune|mumbai|delhi|new delhi|noida|gurgaon|gurugram|kolkata|ahmedabad|kochi|coimbatore|jaipur|chandigarh|trivandrum|thiruvananthapuram|indore|visakhapatnam)\b/i;
+const US_PLACE = /\b(united states|usa|u\.s\.)\b|,\s*(al|ak|az|ar|ca|co|ct|de|fl|ga|hi|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy|dc)\b/i;
+function jobCountry(job) {
+  const host = hostOf((job && job.url) || '');
+  if (/^ca\.(indeed|linkedin)\.com$|\.ca$/.test(host)) return 'Canada';
+  if (/^in\.(indeed|linkedin)\.com$|naukri\.com$|foundit\.in$|\.in$/.test(host)) return 'India';
+  const loc = String((job && job.location) || '');
+  if (CA_PLACE.test(loc)) return 'Canada';
+  if (IN_PLACE.test(loc)) return 'India';
+  if (US_PLACE.test(loc)) return 'United States';
+  return '';
+}
+function fillProfile() {
+  return { ...st.profile.profile, job_country: jobCountry(st.job) };
+}
+
 // ------------------------------------------------------------- autofill
 $('btn-autofill').addEventListener('click', () => autofill());
 
@@ -816,7 +836,7 @@ async function autofill(opened) {
       try { resume = await currentResume(); } catch (e) { resume = null; }
     }
     await inject(tab.id, true);
-    const frames = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: (p, r) => window.JH && window.JH.fill(p, r), args: [st.profile.profile, resume] });
+    const frames = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: (p, r) => window.JH && window.JH.fill(p, r), args: [fillProfile(), resume] });
     const res = { filled: [], questions: [], needsYou: [], resumeAttached: false, fieldsSeen: 0 };
     for (const f of frames) {
       const r = f.result;
@@ -825,7 +845,7 @@ async function autofill(opened) {
       res.resumeAttached = res.resumeAttached || r.resumeAttached; res.fieldsSeen += r.fieldsSeen;
     }
     // Workday's own lists (Country, Country Phone Code, State ...): opened and picked, after the plain fields
-    const lists = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: (p) => (window.JH && window.JH.fillLists ? window.JH.fillLists(p) : null), args: [st.profile.profile] });
+    const lists = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: (p) => (window.JH && window.JH.fillLists ? window.JH.fillLists(p) : null), args: [fillProfile()] });
     for (const f of lists) {
       const r = f.result;
       if (!r) continue;
@@ -833,7 +853,7 @@ async function autofill(opened) {
       res.fieldsSeen += r.filled.length + r.needsYou.length;
     }
     // search-style dropdowns (Greenhouse / Lever / Ashby): picked from the profile; the rest go to the AI with their options
-    const combos = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: (p) => (window.JH && window.JH.fillCombos ? window.JH.fillCombos(p) : null), args: [st.profile.profile] });
+    const combos = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: (p) => (window.JH && window.JH.fillCombos ? window.JH.fillCombos(p) : null), args: [fillProfile()] });
     for (const f of combos) {
       const r = f.result;
       if (!r) continue;

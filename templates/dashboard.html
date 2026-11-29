@@ -627,9 +627,10 @@
                             </div>
                             <div class="mp-card">
                                 <div class="mp-h">Application answers <small>(the Autofill extension fills these in)</small></div>
+                                <div id="mp-workauth"></div>
                                 <div class="mp-fields" id="mp-answers">
-                                    {% for f in autofill_fields %}<div class="form-group"><label for="mp-a-{{ f.key }}">{{ f.label }}</label><input id="mp-a-{{ f.key }}" data-key="{{ f.key }}" class="form-control mp-answer" maxlength="{{ f.max }}"></div>
-                                    {% endfor %}
+                                    {% for f in autofill_fields %}{% if not (f.key.startswith('work_authorized') or f.key.startswith('needs_sponsorship')) %}<div class="form-group"><label for="mp-a-{{ f.key }}">{{ f.label }}</label><input id="mp-a-{{ f.key }}" data-key="{{ f.key }}" class="form-control mp-answer" maxlength="{{ f.max }}"></div>
+                                    {% endif %}{% endfor %}
                                 </div>
                             </div>
                             <div style="display:flex; gap:10px; align-items:center;"><button type="button" class="btn btn-primary" id="mp-save">Save profile</button><span id="mp-msg" class="cons-muted"></span></div>
@@ -1643,7 +1644,7 @@
         window.MY_PROFILE_ID = {{ my_profile_id | tojson }};
         window.INDIVIDUAL_SOURCES = {{ individual_sources | tojson }};
         window.INDIVIDUAL_USAGE = {{ individual_usage | tojson }};</script>
-    <script src="/static/js/app.js?v=5.99.31"></script>
+    <script src="/static/js/app.js?v=5.99.32"></script>
 
     <!-- Recruiter Management Inline Fallback: app.js defines all of these with toast-based
          feedback and no page reloads. These only fire if app.js somehow failed to load -

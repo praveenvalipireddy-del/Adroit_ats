@@ -3083,7 +3083,16 @@ def api_ext_me():
             continue
         out.append({"id": c["id"], "name": c.get("name") or "", "title": c.get("title") or "", "country": c.get("country") or "",
                     "has_resume": c["id"] in with_file or bool(c.get("resume_filename")), "answers_filled": len(autofill.load_answers(c))})
-    return jsonify({"user": {"id": user["id"], "name": user.get("name") or ""}, "consultants": out})
+    return jsonify({"user": {"id": user["id"], "name": user.get("name") or ""}, "consultants": out,
+                    "extension_version": _extension_version()})
+
+
+def _extension_version():
+    try:
+        with open(os.path.join(EXTENSION_DIR, "manifest.json"), encoding="utf-8") as f:
+            return json.load(f).get("version") or ""
+    except (OSError, ValueError):
+        return ""
 
 
 @app.route("/api/ext/consultants/<int:cid>", methods=["GET"])
@@ -3271,14 +3280,42 @@ def api_ext_answers():
         return jsonify({"error": "Consultant not found"}), 404
     questions = autofill.clean_questions(data.get("questions"))
     if not questions:
-        return jsonify({"answers": {}})
+        return jsonify({"answers": {}, "reused": []})
+    # answers this consultant already gave on an earlier form: reused, only the new questions go to the AI
+    conn = models.get_db_connection()
+    try:
+        reused, ask = autofill.reuse_saved(autofill.load_saved(conn, cand["id"]), questions)
+    finally:
+        conn.close()
+    if not ask:
+        return jsonify({"answers": reused, "reused": sorted(reused)})
     _ensure_resume_text(cand)
     job = autofill.clean_job(data.get("job"))
     try:
-        raw = _ext_ai(autofill.ANSWER_SYSTEM, autofill.answer_prompt(cand, job, questions), 3000)
+        raw = _ext_ai(autofill.ANSWER_SYSTEM, autofill.answer_prompt(cand, job, ask), 3000)
     except Exception as ex:
-        return jsonify({"error": f"AI answers unavailable: {resume_bot._explain_gemini_error(ex)}", "answers": {}}), 502
-    return jsonify({"answers": autofill.parse_answers(raw, questions)})
+        return jsonify({"error": f"AI answers unavailable: {resume_bot._explain_gemini_error(ex)}", "answers": reused,
+                        "reused": sorted(reused)}), 502
+    return jsonify({"answers": {**autofill.parse_answers(raw, ask), **reused}, "reused": sorted(reused)})
+
+
+@app.route("/api/ext/answers/save", methods=["POST"])
+def api_ext_answers_save():
+    """The answers that went on a form the consultant applied with (AI-written, edits included): kept for the same
+    question on the next form, so it isn't asked of the AI again."""
+    user = _ext_user()
+    if not user:
+        return jsonify({"error": "Not connected"}), 401
+    data = request.get_json(silent=True) or {}
+    cand = _ext_consultant(user, data.get("candidate_id"))
+    if not cand:
+        return jsonify({"error": "Consultant not found"}), 404
+    conn = models.get_db_connection()
+    try:
+        n = autofill.save_answers(conn, cand["id"], data.get("answers"))
+    finally:
+        conn.close()
+    return jsonify({"saved": n})
 
 
 def _ext_job_id(data, cand, job):

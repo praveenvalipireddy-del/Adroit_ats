@@ -998,7 +998,7 @@ function renderJobsTable(jobs) {
                     ${j.location ? `<span>📍 ${escapeHtml(j.location)}</span>` : ''}
                     ${j.source === 'Recruiter Post' ? `<span class="post-badge" title="A recruiter's LinkedIn post, read by the AI" style="background:#eef2ff; color:#3730a3; border:1px solid #c7d2fe; border-radius:999px; padding:1px 8px; font-size:0.75rem; font-weight:700;">📣 Post by ${escapeHtml(j.recruiter_name || 'recruiter')}</span>` : ''}
                     ${j.vendor ? `<span class="vendor-badge" title="${j.vendor.count} of your vendor contacts at ${escapeHtml(j.vendor.company)} will be BCC'd on a draft" style="background:#ecfdf5; color:#065f46; border:1px solid #a7f3d0; border-radius:999px; padding:1px 8px; font-size:0.75rem; font-weight:700;">🤝 Known vendor &middot; ${j.vendor.count}</span>` : ''}
-                    ${reqUrl && reqUrl !== '#' ? `<a href="${reqUrl}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; text-decoration:none;" title="Open original job posting">View Req ↗</a>` : ''}
+                    ${reqUrl && reqUrl !== '#' ? `<a href="${reqUrl}" target="_blank" rel="noopener noreferrer" data-jh-apply="1" data-job-id="${j.id}" data-cand-id="${(jobsActiveConsultant() || {}).id || ''}" style="color:#38bdf8; text-decoration:none;" title="Open original job posting (with the Job Hunt Autofill panel beside it)">View Req ↗</a>` : ''}
                 </div>
             </td>
             <td>

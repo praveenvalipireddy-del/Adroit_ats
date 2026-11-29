@@ -226,20 +226,36 @@
     if (box) { if (boxText(box) && boxText(box) !== $('txt').value.trim()) typeInto(box, ''); step('Typing again…', 'todo'); fill(box, sentAs === 'message' ? 'message' : 'note'); }
     else run();
   });
-  $('sent').addEventListener('click', () => {
+  let logged = false;
+  function markSent(auto) {
+    if (logged) return;
+    logged = true;
     $('sent').disabled = true;
     chrome.runtime.sendMessage({ type: 'jh-li-sent', p: draft.p, c: draft.c, j: draft.j, n: draft.n, w: draft.w, u: location.origin + location.pathname, k: sentAs }, (res) => {
       $('sent').disabled = false;
       if (res && res.ok) {
         stop();
-        step(draft.c ? 'Saved in Job Hunt - the consultant\'s application shows "Messaged on LinkedIn"' : 'Saved in Job Hunt - the team sees "Messaged on LinkedIn"');
+        const what = draft.c ? 'the consultant\'s application shows "Messaged on LinkedIn"' : 'the team sees "Messaged on LinkedIn"';
+        step(auto ? `You clicked Send - Saved in Job Hunt: ${what}` : `Saved in Job Hunt - ${what}`);
         chrome.runtime.sendMessage({ type: 'jh-li-done' });
         setTimeout(() => { host.remove(); window.__jhLiLoaded = false; }, 2500);
       } else {
+        logged = false;
         step((res && res.error) || 'Could not reach Job Hunt.', 'err');
       }
     });
-  });
+  }
+  $('sent').addEventListener('click', () => markSent(false));
+
+  // LinkedIn's own Send, clicked by the person, after Job Hunt typed the text: logged without "I sent it" (people
+  // forget it). Job Hunt still never clicks Send itself.
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (!b || !draft || logged || host.contains(b) || !/^send\b/i.test(labelOf(b))) return;
+    const box = find(sentAs === 'message' ? MSG_BOX : NOTE_BOX);
+    if (box && !boxText(box) && !/without a note/i.test(labelOf(b))) return;   // an empty box - nothing of Job Hunt's sent (edits are fine)
+    setTimeout(() => markSent(true), 600);
+  }, true);
 
   chrome.runtime.sendMessage({ type: 'jh-li-get' }, (d) => {
     if (!d || !(d.p || d.c) || !d.m) { window.__jhLiLoaded = false; return; }

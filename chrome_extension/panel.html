@@ -33,6 +33,7 @@
 
   <!-- connected -->
   <section id="view-main" class="view" hidden>
+    <p class="update-note" id="update-note" hidden></p>
     <div class="who">
       <label for="sel-consultant">Applying for</label>
       <select id="sel-consultant"></select>
@@ -49,7 +50,8 @@
       </div>
       <div class="chips" id="job-chips"></div>
       <p class="warn" id="job-status" hidden></p>
-      <button class="link-btn" id="btn-match">◔ Match score ↗</button>
+      <div class="row-links"><button class="link-btn" id="btn-match">◔ Match score ↗</button>
+        <button class="link-btn" id="btn-mark-applied" title="Applied here without Autofill (Easy Apply, by hand)? Record it in Job Hunt">✓ Mark as applied</button></div>
       <div id="match-box" hidden></div>
       <div id="tailor-box" hidden></div>
     </div>

@@ -83,3 +83,8 @@ h2 { font-size: 16px; margin: 0 0 8px; }
 .li-person small { color: var(--mute); }
 .li-person .li-tag { background: #eef2ff; color: #3730a3; border-radius: 6px; padding: 1px 6px; font-size: 11px; }
 #li-people { margin: 6px 0 8px; }
+
+/* a newer extension on the Job Hunt server */
+.update-note { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; border-radius: 10px; padding: 8px 10px; font-size: 12px; margin: 0 0 10px; }
+.update-note a { color: #1d4ed8; font-weight: 700; }
+.row-links { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }

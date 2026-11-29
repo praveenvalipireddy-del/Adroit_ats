@@ -36,6 +36,7 @@ async function connect(server, key) {
   st.user = me.user;
   st.consultants = me.consultants || [];
   await store({ server: st.server, key: st.key });
+  showUpdate(me.extension_version);
   return me;
 }
 
@@ -77,6 +78,21 @@ $('btn-connect').addEventListener('click', async () => {
     btn.disabled = false;
   }
 });
+
+// A newer extension on the Job Hunt server: say so (each fix needs the new download)
+function newer(a, b) {
+  const x = String(a || '').split('.').map((n) => parseInt(n, 10) || 0), y = String(b || '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); }
+  return false;
+}
+function showUpdate(latest) {
+  const box = $('update-note');
+  const mine = chrome.runtime.getManifest().version;
+  box.hidden = !newer(latest, mine);
+  if (box.hidden) return;
+  box.innerHTML = `Update available: <b>v${esc(latest)}</b> (you have v${esc(mine)}). <a href="#" id="upd-dl">Download it</a>, unzip it over the old folder, then click ↻ Reload on this extension in chrome://extensions.`;
+  $('upd-dl').addEventListener('click', (e) => { e.preventDefault(); chrome.tabs.create({ url: st.server + '/extension/jobhunt-autofill.zip' }); });
+}
 
 // ------------------------------------------------------------- main view
 function renderMain() {
@@ -197,7 +213,7 @@ function continuesJob(known, read, openedByIt) {
 // The click opened this panel and said which consultant and Job Hunt job: the consultant is picked, and the first job
 // page read after it (the link it opened, or where that link went - within 3 minutes) is linked to that job, so a
 // resume tailored here, Applied and messages land on the job the portal shows.
-const PENDING_MS = 3 * 60 * 1000;
+const PENDING_MS = 15 * 60 * 1000;      // a sign-in page first (Workday) can take a while
 const sameLink = (a, b) => String(a || '').split(/[?#]/)[0].replace(/\/$/, '') === String(b || '').split(/[?#]/)[0].replace(/\/$/, '');
 
 async function applyPending() {
@@ -218,7 +234,8 @@ function linkPending(tab) {
   const rec = st.jobs[st.jobKey];
   if (!p || !p.job_id || !rec || rec.jhJobId || Date.now() - p.at > PENDING_MS) return;
   if (hostOf(tab.url) === hostOf(st.server)) return;                     // the Job Hunt page itself
-  if (!sameLink(tab.url, p.url) && !sameLink(rec.job.url, p.url) && Date.now() - p.at > 60 * 1000) return;
+  const sameSite = hostOf(tab.url) === hostOf(p.url) || hostOf(rec.job.url) === hostOf(p.url);
+  if (!sameLink(tab.url, p.url) && !sameLink(rec.job.url, p.url) && !sameSite && Date.now() - p.at > 60 * 1000) return;
   rec.jhJobId = p.job_id;
   rec.cid = p.cid || rec.cid;
   st.pending = null;
@@ -815,6 +832,13 @@ async function autofill(opened) {
       res.filled.push(...r.filled); res.needsYou.push(...r.needsYou);
       res.fieldsSeen += r.filled.length + r.needsYou.length;
     }
+    // search-style dropdowns (Greenhouse / Lever / Ashby): picked from the profile; the rest go to the AI with their options
+    const combos = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: (p) => (window.JH && window.JH.fillCombos ? window.JH.fillCombos(p) : null), args: [st.profile.profile] });
+    for (const f of combos) {
+      const r = f.result;
+      if (!r) continue;
+      res.filled.push(...r.filled); res.needsYou.push(...r.needsYou); res.questions.push(...r.questions);
+    }
     if (!res.fieldsSeen && !res.resumeAttached) {
       // a job page with no form yet: click the site's Apply button once, wait for the form, fill it
       if (!opened) {
@@ -850,12 +874,16 @@ async function autofill(opened) {
         const d = await api('/api/ext/answers', { method: 'POST', body: { candidate_id: st.cid, job: st.job || {}, questions: res.questions } });
         const out = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: (a) => window.JH && window.JH.fillAnswers(a), args: [d.answers || {}] });
         const done = new Set(out.flatMap((o) => (o.result ? o.result.filled : [])));
-        ai = { filled: [...done], left: res.questions.filter((q) => !done.has(q.id)).map((q) => q.id) };
+        const reused = new Set(d.reused || []);
+        ai = { filled: [...done].filter((id) => !reused.has(id)), reused: [...done].filter((id) => reused.has(id)),
+               left: res.questions.filter((q) => !done.has(q.id)).map((q) => q.id) };
       } catch (e) {
         res.aiError = e.message;
       }
     }
     const requiredLeft = res.questions.filter((q) => q.required && ai.left.includes(q.id));
+    // the questions answered here (AI / reused): what ends up on the form is kept when the person marks Applied
+    st.lastAnswers = { jobKey: st.jobKey, tabId: tab.id, questions: res.questions.filter((q) => !ai.left.includes(q.id)).map((q) => ({ id: q.id, label: q.label })) };
     await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: (ids) => window.JH && window.JH.markUnanswered(ids), args: [requiredLeft.map((q) => q.id)] });
     st.lastFill = res;
     const lines = [
@@ -863,6 +891,7 @@ async function autofill(opened) {
       resume ? [res.resumeAttached ? 'var(--green)' : 'var(--red)', res.resumeAttached ? `Resume attached (${esc(resume.filename)})`
         : `Resume not attached - this page has no upload box Job Hunt can fill. <button class="link-btn" id="btn-res-dl2">⬇ Download ${esc(resume.filename)}</button> and upload it on the page.`] : null,
       ai.filled.length ? ['var(--amber)', `${ai.filled.length} answer${ai.filled.length === 1 ? '' : 's'} written by AI - please check them`] : null,
+      ai.reused && ai.reused.length ? ['var(--amber)', `${ai.reused.length} answer${ai.reused.length === 1 ? '' : 's'} reused from earlier applications (no AI) - please check them`] : null,
       res.aiError ? ['var(--red)', `AI answers unavailable: ${esc(res.aiError)}`] : null,
       requiredLeft.length || res.needsYou.length ? ['var(--red)', `Needs you: ${esc([...requiredLeft.map((q) => q.label), ...res.needsYou].slice(0, 6).join(' · '))}`] : null,
     ].filter(Boolean);
@@ -887,16 +916,34 @@ async function autofill(opened) {
 }
 
 // ------------------------------------------------------------- did you apply?
-$('btn-applied').addEventListener('click', async () => {
-  if (!st.job || !st.cid) return;
+async function markApplied() {
+  if (!st.job || !st.job.title || !st.cid) { flash('Open the job page first.', true); return; }
   try {
     const tailored = st.tailored && $('chk-resume').checked ? st.tailored.version_id : null;
     await api('/api/ext/applied', { method: 'POST', body: { candidate_id: st.cid, job: st.job, version_id: tailored } });
     $('applied-ask').hidden = true;
     $('applied-done').hidden = false;
+    flash('Marked as Applied in Job Hunt.');
     refreshStatus();
+    keepAnswers();
   } catch (e) { flash(e.message, true); }
-});
+}
+$('btn-applied').addEventListener('click', markApplied);
+$('btn-mark-applied').addEventListener('click', markApplied);
+
+// What went on the form for the questions answered here (AI / reused, with the person's edits): kept for this
+// consultant, so the next form with the same question needs no AI.
+async function keepAnswers() {
+  const a = st.lastAnswers;
+  if (!a || !a.questions.length || a.jobKey !== st.jobKey) return;
+  try {
+    const out = await chrome.scripting.executeScript({ target: { tabId: a.tabId, allFrames: true }, func: (ids) => (window.JH && window.JH.readAnswers ? window.JH.readAnswers(ids) : {}), args: [a.questions.map((q) => q.id)] });
+    const values = Object.assign({}, ...out.map((o) => o.result || {}));
+    const answers = a.questions.filter((q) => values[q.id]).map((q) => ({ question: q.label, answer: values[q.id] }));
+    if (answers.length) await api('/api/ext/answers/save', { method: 'POST', body: { candidate_id: st.cid, answers } });
+  } catch (e) { /* the page moved on - nothing kept, nothing lost */ }
+  st.lastAnswers = null;
+}
 $('btn-not-yet').addEventListener('click', () => { $('applied-card').hidden = true; });
 
 // ------------------------------------------------------------- settings

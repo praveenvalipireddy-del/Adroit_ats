@@ -155,6 +155,7 @@ def profile(cand: Dict, resume_filename: str = "") -> Dict:
         "country": country,
         "phone_country": country,                                  # a phone-code list: "Canada (+1)" is picked by the country
         "phone_dial": DIAL_CODES.get(country.lower(), ""),       # a typed country code: +1 / +91
+        "phone_type": "Mobile" if (cand.get("phone") or "").strip() else "",   # Workday's "Phone Device Type"
         "years_experience": str(cand.get("experience_years") or "").strip(),
         "visa_status": (cand.get("visa_status") or "").strip(),
         "expected_salary": a.get("expected_salary") or (cand.get("target_rate") or "").strip(),
@@ -277,6 +278,73 @@ def parse_answers(raw_text: str, questions: List[Dict]) -> Dict[str, str]:
             val = match
         out[q["id"]] = val
     return out
+
+
+# ---- answers a consultant already gave (kept on a form they applied with): reused for the same question, no AI.
+# Stored in app_meta as "ext_answers:<candidate id>" -> {normalised question: {"q", "a", "at"}} (no schema change).
+SAVED_MAX = 200
+
+
+def norm_question(q: str) -> str:
+    q = re.sub(r"\(required\)|\*", " ", str(q or "").lower())
+    return " ".join(re.sub(r"[^a-z0-9+#]+", " ", q).split())[:300]
+
+
+def load_saved(conn, candidate_id: int) -> Dict[str, Dict]:
+    cur = conn.cursor()
+    cur.execute("SELECT meta_value FROM app_meta WHERE meta_key = ?", (f"ext_answers:{int(candidate_id)}",))
+    row = cur.fetchone()
+    try:
+        data = json.loads(row[0]) if row and row[0] else {}
+    except ValueError:
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_answers(conn, candidate_id: int, items) -> int:
+    """Keep the answers that went on a form (what the person left there, edits included). Newest wins."""
+    from datetime import datetime, timezone
+    data = load_saved(conn, candidate_id)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    n = 0
+    for it in (items if isinstance(items, list) else [])[:60]:
+        if not isinstance(it, dict):
+            continue
+        q = re.sub(r"\s+", " ", str(it.get("question") or "")).strip()[:400]
+        a = str(it.get("answer") or "").strip()[:3000]
+        key = norm_question(q)
+        if len(key) < 4 or not a:
+            continue
+        data[key] = {"q": q, "a": a, "at": now}
+        n += 1
+    if len(data) > SAVED_MAX:            # the oldest go first
+        for k in sorted(data, key=lambda k: data[k].get("at") or "")[:len(data) - SAVED_MAX]:
+            del data[k]
+    key = f"ext_answers:{int(candidate_id)}"
+    cur = conn.cursor()
+    cur.execute("SELECT meta_value FROM app_meta WHERE meta_key = ?", (key,))
+    if cur.fetchone():
+        cur.execute("UPDATE app_meta SET meta_value = ? WHERE meta_key = ?", (json.dumps(data), key))
+    else:
+        cur.execute("INSERT INTO app_meta (meta_key, meta_value) VALUES (?, ?)", (key, json.dumps(data)))
+    conn.commit()
+    return n
+
+
+def reuse_saved(saved: Dict[str, Dict], questions: List[Dict]):
+    """(answers for questions answered before, the questions still to ask). A saved answer to a choice question is
+    used only when it is still one of the options."""
+    answers, rest = {}, []
+    for q in questions:
+        hit = saved.get(norm_question(q["label"]))
+        val = (hit or {}).get("a") or ""
+        if val and q["options"]:
+            val = next((o for o in q["options"] if o.lower() == val.lower()), "")
+        if val:
+            answers[q["id"]] = val
+        else:
+            rest.append(q)
+    return answers, rest
 
 
 # ---- quick match (free, no AI): how much of the job's wording the consultant's skills cover

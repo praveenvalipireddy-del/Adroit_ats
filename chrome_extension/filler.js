@@ -5,7 +5,7 @@
 //   JH.clearMarks()
 // It never submits the form. Filled fields get a green outline, AI answers amber, required fields left empty red.
 (() => {
-  if (window.JH && window.JH.version === 11) return;
+  if (window.JH && window.JH.version === 12) return;
 
   const GREEN = '#16a34a', AMBER = '#f59e0b', RED = '#dc2626';
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -227,6 +227,7 @@
     [/e-?mail/, 'email'],
     [/^(full |legal |your |candidate )?name\b|full name|legal name/, 'full_name'],
     [/(country|phone|dial(l)?ing|calling)[\s_-]*(phone[\s_-]*)?code|dial code/, 'phone_country'],
+    [/phone (device )?type|type of phone|phone device/, 'phone_type'],
     [/phone|mobile|contact number|\bcell\b/, 'phone'],
     [/linked\s*in/, 'linkedin_url'],
     [/github|portfolio|website|personal (site|url)|other (url|link)/, 'portfolio_url'],
@@ -435,7 +436,7 @@
   async function shownOptions(timeout = 2500) {
     const end = Date.now() + timeout;
     while (Date.now() < end) {
-      const opts = Array.from(document.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')).filter(isShown);
+      const opts = Array.from(document.querySelectorAll('[role="option"], [data-automation-id="promptOption"], [id*="-option-"]')).filter(isShown);
       if (opts.length) return opts.map((o) => ({ text: textOf(o), el: o }));
       await pause(120);
     }
@@ -585,6 +586,91 @@
     return out;
   }
 
+  // ---------------- search-style dropdowns (React-Select and the like)
+  function comboValue(el) {
+    if (norm(el.value)) return norm(el.value);
+    const box = el.closest('[class*="container" i], [class*="select" i], [class*="combobox" i]') || el.parentElement;
+    const v = box && box.querySelector('[class*="singleValue" i], [class*="single-value" i], [class*="multiValue" i], [class*="multi-value" i]');
+    return v ? textOf(v) : '';
+  }
+
+  function openCombo(el) {
+    el.focus();
+    press(el.closest('[class*="control" i]') || el);
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, bubbles: true }));
+  }
+
+  async function pickCombo(el, value, isCountry) {
+    const pick = (opts) => (isCountry ? pickCountry(opts, value) : pickOption(opts, value));
+    openCombo(el);
+    let m = pick(await shownOptions(1200));
+    if (!m) {                                         // a long list: type to narrow it
+      typeInto(el, String(value).slice(0, 40));
+      m = pick(await shownOptions(1500));
+    }
+    if (!m) { typeInto(el, ''); escapeKey(); return false; }
+    press(m.el);
+    await pause(250);
+    return true;
+  }
+
+  async function comboOptions(el) {
+    openCombo(el);
+    const opts = (await shownOptions(1200)).map((o) => o.text).filter((t) => t && !PLACEHOLDER.test(t)).slice(0, 30);
+    escapeKey();
+    await pause(150);
+    return opts;
+  }
+
+  async function fillCombos(profile) {
+    const p = profile || {};
+    const out = { filled: [], needsYou: [], questions: [], seen: 0 };
+    for (const el of Array.from(document.querySelectorAll('[data-jh-combo="1"]')).filter(isShown)) {
+      out.seen++;
+      const label = el.getAttribute('data-jh-label') || '';
+      if (comboValue(el)) continue;                   // chosen already
+      const key = el.getAttribute('data-jh-key') || '';
+      const value = key === 'phone_country' ? (p.phone_country || p.country) : (key ? p[key] : '');
+      try {
+        if (value && await pickCombo(el, value, COUNTRY_KEYS.has(key))) {
+          mark(el, GREEN, `Filled by Job Hunt (${key})`);
+          out.filled.push(label.slice(0, 60));
+          continue;
+        }
+        const options = await comboOptions(el);
+        if (options.length) out.questions.push({ id: idFor(el), label, options, kind: 'select', required: el.getAttribute('data-jh-req') === '1' });
+        else { mark(el, RED, 'Pick this one yourself'); out.needsYou.push(label.slice(0, 80)); }
+      } catch (e) {
+        mark(el, RED, 'Pick this one yourself');
+        out.needsYou.push(label.slice(0, 80));
+      }
+    }
+    return out;
+  }
+
+  // what is on the form now for these questions (the AI's answers, with the person's edits) - kept for next time
+  function readAnswers(ids) {
+    const out = {};
+    for (const id of ids || []) {
+      const el = document.querySelector(`[data-jh-id="${CSS.escape(id)}"]`);
+      if (!el) continue;
+      let v = '';
+      if (el.type === 'radio') {
+        const group = el.name ? Array.from(document.querySelectorAll(`input[name="${CSS.escape(el.name)}"]`)) : [el];
+        const on = group.find((r) => r.checked);
+        v = on ? optionLabel(on) : '';
+      } else if (el.tagName === 'SELECT') {
+        v = el.value && !PLACEHOLDER.test(textOf(el.selectedOptions[0])) ? textOf(el.selectedOptions[0]) : '';
+      } else if (el.getAttribute('data-jh-combo') === '1') {
+        v = comboValue(el);
+      } else {
+        v = String(el.value || '').trim();
+      }
+      if (v) out[id] = v.slice(0, 3000);
+    }
+    return out;
+  }
+
   // ---------------- the main fill
   function fill(profile, resume) {
     clearMarks();
@@ -678,9 +764,14 @@
       }
 
       if (el.getAttribute('role') === 'combobox' || el.getAttribute('aria-autocomplete') === 'list') {
-        // custom dropdowns (React-Select etc.) need a real click - left for you, marked
-        mark(el, RED, 'Pick this one yourself');
-        result.needsYou.push(label.split(' | ')[0].slice(0, 80));
+        // search-style dropdowns (React-Select on Greenhouse / Lever / Ashby ...): fillCombos() opens them and picks -
+        // from the profile, else the AI chooses one of their options
+        if (el.getAttribute('data-automation-id') === 'searchBox') continue;
+        el.setAttribute('data-jh-combo', '1');
+        el.setAttribute('data-jh-key', key || '');
+        el.setAttribute('data-jh-label', label.split(' | ')[0].slice(0, 200));
+        el.setAttribute('data-jh-req', isRequired(el, label) ? '1' : '');
+        idFor(el);
         continue;
       }
 
@@ -696,11 +787,15 @@
     return result;
   }
 
-  function fillAnswers(answers) {
+  async function fillAnswers(answers) {
     const out = { filled: [], left: [] };
     for (const [id, value] of Object.entries(answers || {})) {
       const el = document.querySelector(`[data-jh-id="${CSS.escape(id)}"]`);
       if (!el) continue;
+      if (el.getAttribute('data-jh-combo') === '1') {
+        if (!comboValue(el) && await pickCombo(el, value, false)) { mark(el, AMBER, 'AI answer - please check'); out.filled.push(id); } else out.left.push(id);
+        continue;
+      }
       if (el.type === 'radio') {
         const group = el.name ? Array.from(document.querySelectorAll(`input[name="${CSS.escape(el.name)}"]`)) : [el];
         const m = pickOption(group.map((r) => ({ text: optionLabel(r), el: r })), value);
@@ -773,6 +868,6 @@
     return { clicked: true, text: b.text };
   }
 
-  window.JH = { version: 11, fillLists, readPoster, readLinkedInPeople, readJob, fill, fillAnswers, markUnanswered, clearMarks, clickApply, clickNext, hasNext, formFieldCount,
+  window.JH = { version: 12, fillCombos, readAnswers, fillLists, readPoster, readLinkedInPeople, readJob, fill, fillAnswers, markUnanswered, clearMarks, clickApply, clickNext, hasNext, formFieldCount,
     _keyFor: keyFor, _labelOf: labelOf, _resumeInput: resumeInput };
 })();

@@ -80,7 +80,7 @@ try:
         page.fill("input[name=password]", PW)
         page.click("button[type=submit]")
         page.wait_for_url("**/dashboard**")
-        check("app.js?v=5.99.30" in page.content(), "cache-buster not bumped to 5.99.30")
+        check("app.js?v=5.99.31" in page.content(), "cache-buster not bumped to 5.99.31")
 
         # ---- a consultant's Matched jobs
         page.wait_for_selector(f".cons-card[data-id='{INDIA}'], .cons-card:has-text('Asha Indiafixture')", timeout=15000)

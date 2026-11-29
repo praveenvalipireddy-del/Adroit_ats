@@ -290,6 +290,15 @@ try:
         check("/messaging/compose/" in alum.url and body == ref, f"compose page: message typed: {alum.url[:60]} {body!r}")
         check(subject == "Cloud Security Analyst (Fixture) at Fixture Dental Co", f"compose page: subject: {subject!r}")
         check(not alum.evaluate("!!window.sent"), "compose page: Send NOT clicked")
+        alum.click("#send")                     # the person clicks LinkedIn's Send - logged without "I sent it"
+        for _ in range(100):
+            st_ = anon.post("/api/ext/job-status", headers=H, json={"candidate_id": C, "job": {"title": "Cloud Security Analyst (Fixture)",
+                                                                                               "company": "Fixture Dental Co", "url": JOB2_URL}}).get_json()
+            if st_.get("messaged") and "referral" in st_["messaged"]["detail"]:
+                break
+            alum.wait_for_timeout(100)
+        check(st_.get("messaged") and "Asked Al Alumnus for a referral on LinkedIn (a message)" in st_["messaged"]["detail"],
+              f"LinkedIn's Send clicked by the person: logged automatically: {st_.get('messaged')}")
         alum.close()
         # Find recruiters: a LinkedIn people search for the company
         panel.evaluate("() => { window.__opened = ''; }")

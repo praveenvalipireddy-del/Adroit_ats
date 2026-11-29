@@ -218,13 +218,48 @@ _SAME_JOB = """SELECT r.id FROM optimized_resumes r JOIN jobs j ON j.id = r.job_
                           AND TRIM(j.company) <> '' AND j.company <> '(company not shown)'))"""
 
 
+_CO_SUFFIX = {"inc", "llc", "ltd", "limited", "corp", "corporation", "co", "company", "pvt", "private", "plc", "gmbh", "the",
+              "technologies", "technology", "software", "solutions", "systems", "services", "group", "holdings", "global", "international"}
+
+
+def _norm_company(c: str) -> str:
+    words = [w for w in re.sub(r"[^a-z0-9 ]+", " ", (c or "").lower()).split() if w not in _CO_SUFFIX]
+    return " ".join(words)
+
+
+def _norm_title(t: str) -> str:
+    t = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", (t or "").lower())                         # "(Contract)", "[Remote]"
+    t = re.split(r"\s[-–—|]\s", t)[0]                                                     # "Analyst - Remote"
+    return " ".join(re.sub(r"[^a-z0-9+#]+", " ", t).split())
+
+
+def same_job(a: Dict, b: Dict) -> bool:
+    """The same posting worded a little differently on two sites: "Check Point Software" ~ "Check Point Software
+    Technologies Ltd.", "Security Analyst - Remote" ~ "Security Analyst (Contract)". Both need a company and a title."""
+    ca, cb = _norm_company(a.get("company") or ""), _norm_company(b.get("company") or "")
+    ta, tb = _norm_title(a.get("title") or ""), _norm_title(b.get("title") or "")
+    return bool(ca and cb and ta and tb and ta == tb and (ca == cb or ca.startswith(cb + " ") or cb.startswith(ca + " ")))
+
+
 def ids_for_job(candidate_id: int, job_id: int) -> List[int]:
     """This consultant's versions tailored for this job (or the same job on another portal), newest first."""
     conn = models.get_db_connection()
     try:
         cur = conn.cursor()
         cur.execute(_SAME_JOB + " ORDER BY r.id DESC", (candidate_id, job_id))
-        return [r[0] for r in cur.fetchall()]
+        ids = [r[0] for r in cur.fetchall()]
+        # the same job with its company / title worded differently (the company's site vs the portal)
+        cur.execute("SELECT title, company FROM jobs WHERE id = ?", (job_id,))
+        t = cur.fetchone()
+        if t:
+            target = {"title": t["title"], "company": t["company"]}
+            cur.execute("""SELECT r.id AS id, j.title AS title, j.company AS company FROM optimized_resumes r JOIN jobs j ON j.id = r.job_id
+                           WHERE r.candidate_id = ? ORDER BY r.id DESC""", (candidate_id,))
+            for r in cur.fetchall():
+                if r["id"] not in ids and same_job(target, {"title": r["title"], "company": r["company"]}):
+                    ids.append(r["id"])
+            ids.sort(reverse=True)
+        return ids
     finally:
         conn.close()
 

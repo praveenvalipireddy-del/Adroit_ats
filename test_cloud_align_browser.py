@@ -82,7 +82,7 @@ try:
         page.fill("input[name=password]", PASSWORD)
         page.click("button[type=submit]")
         page.wait_for_url("**/dashboard**")
-        check("app.js?v=5.99.29" in page.content(), "cache-buster not bumped to 5.99.29")
+        check("app.js?v=5.99.30" in page.content(), "cache-buster not bumped to 5.99.30")
         page.wait_for_function("state.consultants && state.consultants.length >= 1", timeout=15000)
 
         # ---- Resume Optimizer: mismatch panel

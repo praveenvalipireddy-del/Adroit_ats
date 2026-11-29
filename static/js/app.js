@@ -7737,7 +7737,7 @@ async function consPaneJobs(c, body) {
 const JOB_EXP_OPTIONS = [['', 'Any'], ['0', 'Under 1 yr'], ...Array.from({ length: 15 }, (_, i) => [String(i + 1), `${i + 1} yr${i ? 's' : ''}`])];
 
 // One job card and one result list: the Jobs page and a consultant's Matched jobs show the same thing.
-function jobCardHtml(j, m) {
+function jobCardHtml(j, m, c) {
     const company = (j.source || '').toLowerCase().startsWith('company site');
     const salary = j.salary && !/^Rate on Discussion/i.test(j.salary) ? j.salary : '';
     const type = j.type_label || j.job_type;
@@ -7766,7 +7766,7 @@ function jobCardHtml(j, m) {
                     <button type="button" class="btn btn-sm cons-job-tailor" style="background:#f5f3ff; color:#6d28d9; border:1px solid #c4b5fd;">⚡ Tailor resume</button>
                     ${j.recruiter_email ? `<button type="button" class="btn btn-primary btn-sm cons-job-draft">✉️ Email recruiter</button>` : ''}
                     <button type="button" class="btn btn-sm cons-job-super sa-btn" title="Find the hiring team at this company (Apollo) and email them the resume">⭐ Super Apply</button>
-                    ${j.url ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(j.url)}" target="_blank" rel="noopener" title="Opens the job - the Job Hunt Autofill extension fills the form">Apply on site ↗</a>` : ''}
+                    ${j.url ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(j.url)}" target="_blank" rel="noopener" data-jh-apply="1" data-job-id="${j.id}" data-cand-id="${c ? c.id : ''}" title="Opens the job with the Job Hunt Autofill panel beside it (when the extension is installed)">Apply on site ↗</a>` : ''}
                 </div>
             </div>
             ${jobMatchRing(m)}
@@ -7791,7 +7791,7 @@ function renderJobResults(box, jobs, c, backTab) {
     if (c) scored.sort((a, b) => jobAlreadyOn(a.j) - jobAlreadyOn(b.j) || jobMatchRank(b.m) - jobMatchRank(a.m) || (b.m ? b.m.hit.length : 0) - (a.m ? a.m.hit.length : 0));
     const bar = appliedCount ? `<div class="cons-applied-bar"><span>✓ Already applied to <b>${appliedCount}</b> of these${hide ? ' - hidden' : ' - shown at the bottom'}</span>
         <button type="button" class="link-btn cons-applied-toggle">${hide ? 'Show them' : 'Hide them'}</button></div>` : '';
-    box.innerHTML = bar + scored.slice(0, LIMIT).map(({ j, m }) => jobCardHtml(j, m)).join('')
+    box.innerHTML = bar + scored.slice(0, LIMIT).map(({ j, m }) => jobCardHtml(j, m, c)).join('')
         + (!scored.length ? '<div class="cons-empty">Every job here is already applied to. Press <b>Show them</b>, or widen the search.</div>' : '')
         + (scored.length > LIMIT ? `<div class="cons-empty small">Showing the first ${LIMIT} of ${scored.length}. Narrow the search to see the rest.</div>` : '');
     box.querySelector('.cons-applied-toggle')?.addEventListener('click', () => {
@@ -8484,7 +8484,7 @@ function jpRender() {
                 <label for="jp-cons">For</label>
                 <select id="jp-cons" class="form-control">${opts ? '<option value="">Choose the consultant</option>' + opts : '<option value="">No consultants yet</option>'}</select>
                 <button type="button" class="btn btn-secondary btn-sm" id="jp-save">Save</button>
-                ${j.url ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(j.url)}" target="_blank" rel="noopener">Original job post ↗</a>` : ''}
+                ${j.url ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(j.url)}" target="_blank" rel="noopener" data-jh-apply="1" data-job-id="${j.id}" data-cand-id="${jp.candId || ''}">Original job post ↗</a>` : ''}
             </div>
         </div>
         <div class="jp-tabs" role="tablist">

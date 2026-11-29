@@ -3213,7 +3213,7 @@ def api_ext_tailor():
         fname = resume_versions.make_filename(cand.get("name") or "Consultant", skill, resume_versions.taken_names(cand["id"]), extension)
         # saved against the job right away (not only at "Yes, I applied"): the job page, Super Apply and email drafts
         # then find this version instead of tailoring again
-        jid = _ext_save_job(cand, job) if job.get("title") and job.get("url") else None
+        jid = _ext_job_id(data, cand, job) if (data.get("job_id") or (job.get("title") and job.get("url"))) else None
         vid = resume_versions.save(cand["id"], jid, fname, data_out, skill, "", jd[:300], user["id"])
         changes = [{"before": c.get("before") or "", "after": c.get("after") or ""} for c in (res.get("changes") or [])][:20]
         # the job site gets <Name>_Resume.docx; saved_as is the version's name inside Job Hunt
@@ -3281,6 +3281,15 @@ def api_ext_answers():
     return jsonify({"answers": autofill.parse_answers(raw, questions)})
 
 
+def _ext_job_id(data, cand, job):
+    """The Job Hunt job this page is: the one "Apply on site" opened (job_id from the panel - so a resume tailored on
+    the company's site belongs to the job the portal shows), else the job saved from the page itself."""
+    jid = _int_or_none((data or {}).get("job_id"))
+    if jid and models.get_job_by_id(jid):
+        return jid
+    return _ext_save_job(cand, job)
+
+
 def _ext_save_job(cand, job):
     jid = models.save_or_update_scraped_job({
         "title": job["title"] or "(untitled job)", "company": job["company"] or "(company not shown)", "location": job["location"],
@@ -3314,7 +3323,10 @@ def api_ext_job_status():
         found = None
         tailored = None
         # a resume already tailored for this job (website Resume Optimizer / job page, or the extension earlier)
-        if job["url"]:
+        linked = _int_or_none(data.get("job_id"))
+        if linked and models.get_job_by_id(linked):
+            jrow = {"id": linked}
+        elif job["url"]:
             cur.execute("SELECT id FROM jobs WHERE url = ?", (job["url"],))
             jrow = cur.fetchone()
         else:
@@ -3329,7 +3341,10 @@ def api_ext_job_status():
                             "saved_as": v["filename"]}
         sql = """SELECT a.stage, a.applied_date, a.updated_at, r.filename FROM applications a JOIN jobs j ON j.id = a.job_id
                  LEFT JOIN optimized_resumes r ON r.id = a.resume_version_id WHERE a.candidate_id = ? AND """
-        if job["url"]:
+        if linked and jrow:
+            cur.execute(sql + "j.id = ?", (cand["id"], jrow["id"]))
+            found = cur.fetchone()
+        if not found and job["url"]:
             cur.execute(sql + "j.url = ?", (cand["id"], job["url"]))
             found = cur.fetchone()
         if not found and job["title"] and job["company"]:
@@ -3365,14 +3380,14 @@ def api_ext_linkedin_messaged():
     if not cand:
         return jsonify({"error": "Consultant not found"}), 404
     job = autofill.clean_job(data.get("job"))
-    if not job["title"] or not job["url"]:
+    if not _int_or_none(data.get("job_id")) and (not job["title"] or not job["url"]):
         return jsonify({"error": "Couldn't tell which job this message was for - open the job page and type it from there."}), 400
     person = data.get("person") if isinstance(data.get("person"), dict) else {}
     name = re.sub(r"\s+", " ", str(person.get("name") or "")).strip()[:100] or "the poster"
     url = str(person.get("url") or "").strip()[:300]
     url = url if re.match(r"^https://([a-z]+\.)?linkedin\.com/in/", url) else ""
     how = "a message" if data.get("mode") == "message" else "a connection note"
-    jid = _ext_save_job(cand, job)
+    jid = _ext_job_id(data, cand, job)
     conn = models.get_db_connection()
     try:
         app_id = application_tracker.upsert(conn, jid, cand["id"], user["id"], client_company=job["company"] or None)
@@ -3419,9 +3434,9 @@ def api_ext_save_job():
     if not cand:
         return jsonify({"error": "Consultant not found"}), 404
     job = autofill.clean_job(data.get("job"))
-    if not job["title"] or not job["url"]:
+    if not _int_or_none(data.get("job_id")) and (not job["title"] or not job["url"]):
         return jsonify({"error": "Couldn't read the job title / link on this page."}), 400
-    jid = _ext_save_job(cand, job)
+    jid = _ext_job_id(data, cand, job)
     conn = models.get_db_connection()
     try:
         app_id = application_tracker.upsert(conn, jid, cand["id"], user["id"], stage="Saved")
@@ -3441,9 +3456,9 @@ def api_ext_applied():
     if not cand:
         return jsonify({"error": "Consultant not found"}), 404
     job = autofill.clean_job(data.get("job"))
-    if not job["title"] or not job["url"]:
+    if not _int_or_none(data.get("job_id")) and (not job["title"] or not job["url"]):
         return jsonify({"error": "Couldn't read the job title / link on this page."}), 400
-    jid = _ext_save_job(cand, job)
+    jid = _ext_job_id(data, cand, job)
     vid = _int_or_none(data.get("version_id"))
     version = resume_versions.get(vid) if vid else None
     version_id = version["id"] if version and version["candidate_id"] == cand["id"] else None

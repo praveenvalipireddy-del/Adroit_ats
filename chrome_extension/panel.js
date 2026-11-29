@@ -9,6 +9,10 @@ const show = (view) => ['connect', 'main', 'settings'].forEach((v) => { $('view-
 async function store(obj) { await chrome.storage.local.set(obj); }
 
 async function api(path, opts = {}) {
+  if (opts.body && opts.body.job && !opts.body.job_id) {
+    const rec = st.jobs[st.jobKey];
+    if (rec && rec.jhJobId && rec.cid === opts.body.candidate_id) opts.body.job_id = rec.jhJobId;   // opened by Apply on site
+  }
   const res = await fetch(st.server + path, {
     method: opts.method || 'GET',
     headers: { Authorization: 'Bearer ' + st.key, ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
@@ -55,6 +59,7 @@ async function start() {
   st.cid = st.consultants.some((c) => c.id === saved.cid) ? saved.cid : (st.consultants[0] || {}).id || null;
   renderMain();
   readPage();
+  applyPending();
 }
 
 $('btn-connect').addEventListener('click', async () => {
@@ -188,6 +193,41 @@ function continuesJob(known, read, openedByIt) {
   return (!!read.isApplyStep || (isThin(read) && read.fields >= 2)) && (!b || GENERIC_TITLE.test(read.title) || a.includes(b) || b.includes(a));
 }
 
+// ------------------------------------------------------------- Apply on site (Job Hunt -> the company's site)
+// The click opened this panel and said which consultant and Job Hunt job: the consultant is picked, and the first job
+// page read after it (the link it opened, or where that link went - within 3 minutes) is linked to that job, so a
+// resume tailored here, Applied and messages land on the job the portal shows.
+const PENDING_MS = 3 * 60 * 1000;
+const sameLink = (a, b) => String(a || '').split(/[?#]/)[0].replace(/\/$/, '') === String(b || '').split(/[?#]/)[0].replace(/\/$/, '');
+
+async function applyPending() {
+  if (!st.ready) return;
+  const { jhPending: p } = await chrome.storage.session.get('jhPending');
+  if (!p || Date.now() - p.at > PENDING_MS) return;
+  st.pending = p;
+  if (p.cid && p.cid !== st.cid && st.consultants.some((c) => c.id === p.cid)) {
+    $('sel-consultant').value = String(p.cid);
+    $('sel-consultant').dispatchEvent(new Event('change'));
+  } else {
+    readPage();
+  }
+}
+
+function linkPending(tab) {
+  const p = st.pending;
+  const rec = st.jobs[st.jobKey];
+  if (!p || !p.job_id || !rec || rec.jhJobId || Date.now() - p.at > PENDING_MS) return;
+  if (hostOf(tab.url) === hostOf(st.server)) return;                     // the Job Hunt page itself
+  if (!sameLink(tab.url, p.url) && !sameLink(rec.job.url, p.url) && Date.now() - p.at > 60 * 1000) return;
+  rec.jhJobId = p.job_id;
+  rec.cid = p.cid || rec.cid;
+  st.pending = null;
+  chrome.storage.session.remove('jhPending');
+  saveJobs();
+  refreshStatus();
+}
+chrome.storage.onChanged.addListener((changes, area) => { if (area === 'session' && changes.jhPending && changes.jhPending.newValue) applyPending(); });
+
 function placeJob(tab, read) {
   const own = st.tabJob[tab.id];
   const opener = !own && tab.openerTabId ? st.tabJob[tab.openerTabId] : null;
@@ -271,6 +311,7 @@ async function readPage() {
     const read = r && r.result;
     st.jobKey = read ? placeJob(tab, read) : null;
     st.job = st.jobKey ? st.jobs[st.jobKey].job : read;
+    linkPending(tab);
     saveJobs();
     if (st.jobKey !== before) showJobState();
     renderJob(st.job);

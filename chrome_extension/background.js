@@ -1,10 +1,30 @@
 // Clicking the toolbar icon opens the Job Hunt side panel.
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  registerSite();
 });
 chrome.runtime.onStartup.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  registerSite();
 });
+
+// The Job Hunt website the extension is connected to gets jh_site.js ("Apply on site" opens the panel) - only that
+// site, registered when the extension connects (the address is the user's own server).
+async function registerSite() {
+  const { server } = await chrome.storage.local.get('server');
+  try { await chrome.scripting.unregisterContentScripts({ ids: ['jh-site'] }); } catch (e) { /* none yet */ }
+  if (!server) return;
+  let pattern;
+  try { const u = new URL(server); pattern = `${u.protocol}//${u.hostname}/*`; } catch (e) { return; }
+  try {
+    await chrome.scripting.registerContentScripts([{ id: 'jh-site', matches: [pattern], js: ['jh_site.js'], runAt: 'document_idle' }]);
+    // Job Hunt tabs already open get it now (no reload needed)
+    for (const tab of await chrome.tabs.query({ url: pattern })) {
+      chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['jh_site.js'] }).catch(() => {});
+    }
+  } catch (e) { /* an address Chrome can't match - Apply on site just opens the job */ }
+}
+chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.server) registerSite(); });
 
 // LinkedIn message helper. Job Hunt's "Message on LinkedIn" opens the candidate's profile with #jh-li=<draft>;
 // the draft is kept for that tab (this browser session only) and linkedin.js shows the Job Hunt box on the page.
@@ -39,6 +59,15 @@ chrome.tabs.onRemoved.addListener((tabId) => { chrome.storage.session.remove(liK
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const tabId = sender.tab && sender.tab.id;
   if (!msg || tabId == null) return false;
+  if (msg.type === 'jh-apply-open') {
+    // Apply on site was clicked: the panel opens now (Chrome allows it only during that click, so before any await),
+    // and learns which consultant and Job Hunt job the new tab is for.
+    chrome.sidePanel.open({ windowId: sender.tab.windowId }).catch(() => {});
+    chrome.storage.session.set({ jhPending: { cid: parseInt(msg.candidate_id, 10) || null, job_id: parseInt(msg.job_id, 10) || null,
+                                              url: String(msg.url || '').slice(0, 1000), at: Date.now() } });
+    reply(true);
+    return false;
+  }
   if (msg.type === 'jh-li-get') {
     chrome.storage.session.get(liKey(tabId)).then((got) => reply(got[liKey(tabId)] || null));
     return true;

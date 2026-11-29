@@ -77,7 +77,8 @@ check(anon.post("/api/ext/linkedin-messaged", json={"candidate_id": C, "job": JO
 
 # ---- 2 + 3. browser
 z = client.get("/extension/jobhunt-autofill.zip")
-check(json.loads(zipfile.ZipFile(io.BytesIO(z.data)).read("jobhunt-autofill/manifest.json"))["version"] == "1.7.1", "extension version 1.7.1")
+check(json.loads(zipfile.ZipFile(io.BytesIO(z.data)).read("jobhunt-autofill/manifest.json"))["version"]
+      == json.load(open(os.path.join(HERE, "chrome_extension", "manifest.json")))["version"], "the zip carries the current extension")
 with socket.socket() as sk:
     sk.bind(("127.0.0.1", 0))
     port = sk.getsockname()[1]

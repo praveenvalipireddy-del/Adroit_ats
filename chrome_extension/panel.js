@@ -429,7 +429,8 @@ function liPeople() {
 function renderOutreach() {
   const people = liPeople();
   const j = st.liJob;
-  $('li-job').innerHTML = j && j.title ? `About <b>${esc(j.title)}</b>${j.company ? ' at ' + esc(j.company) : ''}` : 'Open the LinkedIn job first, then the person.';
+  $('li-job').innerHTML = j && j.title ? `About <b>${esc(j.title)}</b>${j.company ? ' at ' + esc(j.company) : ''}`
+    : j ? 'About the LinkedIn post you opened last (no role read from it - add the role to the message).' : 'Open the LinkedIn job first, then the person.';
   if (!people.some((x) => st.liPick && x.url === st.liPick.url)) st.liPick = people[0] || null;
   $('li-people').innerHTML = people.map((x, i) => `<label class="li-person"><input type="radio" name="li-person" value="${i}" ${st.liPick && x.url === st.liPick.url ? 'checked' : ''}>
       <span><b>${esc(x.name)}</b> <small class="li-tag">${esc(x.tag)}</small><br><small>${esc(x.title || '')}</small></span></label>`).join('');
@@ -534,7 +535,16 @@ function renderJob(job, emptyText) {
 }
 
 chrome.tabs.onActivated.addListener(() => { $('result-box').hidden = true; $('applied-card').hidden = true; readPage(); });
-chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.status === 'complete') readPage(); });
+// A full load, or an in-page move (LinkedIn goes feed -> post -> profile without reloading: only the address
+// changes) - read the page again once the new one has drawn.
+let pageMoveTimer = null;
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  if (info.status === 'complete') { readPage(); return; }
+  if (info.url) {
+    clearTimeout(pageMoveTimer);
+    pageMoveTimer = setTimeout(readPage, 1200);
+  }
+});
 
 // ------------------------------------------------------------- match / save
 $('btn-match').addEventListener('click', async () => {

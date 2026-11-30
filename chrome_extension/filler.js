@@ -5,7 +5,7 @@
 //   JH.clearMarks()
 // It never submits the form. Filled fields get a green outline, AI answers amber, required fields left empty red.
 (() => {
-  if (window.JH && window.JH.version === 13) return;
+  if (window.JH && window.JH.version === 14) return;
 
   const GREEN = '#16a34a', AMBER = '#f59e0b', RED = '#dc2626';
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -579,8 +579,11 @@
       break;
     }
     if (/^\/in\/[^/]+\/?$/.test(location.pathname)) {
-      const name = norm(textOf(document.querySelector('main h1')));
-      const headline = norm(textOf(document.querySelector('main .text-body-medium, main [data-generated-suggestion-target], main h1 ~ div')));
+      // LinkedIn's newer profile page may not put the name in <main><h1>: the tab title names the person too
+      // ("(6) Aphra Corcoran, BA, LLM | LinkedIn")
+      const h1 = document.querySelector('main h1') || document.querySelector('h1');
+      const name = norm(textOf(h1)) || norm(document.title.replace(/^\(\d+\)\s*/, '').split(' | ')[0]);
+      const headline = norm(textOf(document.querySelector('main .text-body-medium, .text-body-medium, main [data-generated-suggestion-target], main h1 ~ div')));
       if (name) out.profile = { name: name.slice(0, 100), title: headline.slice(0, 160), url: profileUrl(location.href) };
     }
     return out;
@@ -900,6 +903,6 @@
     return { clicked: true, text: b.text };
   }
 
-  window.JH = { version: 13, authValue, fillCombos, readAnswers, fillLists, readPoster, readLinkedInPeople, readJob, fill, fillAnswers, markUnanswered, clearMarks, clickApply, clickNext, hasNext, formFieldCount,
+  window.JH = { version: 14, authValue, fillCombos, readAnswers, fillLists, readPoster, readLinkedInPeople, readJob, fill, fillAnswers, markUnanswered, clearMarks, clickApply, clickNext, hasNext, formFieldCount,
     _keyFor: keyFor, _labelOf: labelOf, _resumeInput: resumeInput };
 })();

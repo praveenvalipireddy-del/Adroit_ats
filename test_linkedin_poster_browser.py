@@ -359,6 +359,29 @@ try:
                                                                                           "company": "Fixture Dental Co", "url": JOB2_URL}}).get_json()
         check(st.get("messaged") and "Messaged Rita Recruiter (recruiter) on LinkedIn (a connection note)" in st["messaged"]["detail"],
               f"recruiter note logged: {st.get('messaged')}")
+
+        # LinkedIn moves to a profile WITHOUT reloading (only the address changes), in its newer layout: no <main><h1>,
+        # the name only in the tab title - the card still offers the person, about the job just viewed
+        job_page.goto(JOB2_URL)
+        job_page.bring_to_front()
+        for _ in range(100):
+            if "Hana Hirer" in panel.inner_text("#li-people"):
+                break
+            panel.wait_for_timeout(100)
+        job_page.evaluate("""() => {
+            document.title = '(6) Aphra Fixture, BA, LLM | LinkedIn';
+            document.body.innerHTML = '<div><div class="text-body-medium">Talent Acquisition Lead at Fixture Dental Co</div>' +
+                '<button aria-label="Invite Aphra Fixture to connect">Connect</button></div>';
+            history.pushState({}, '', '/in/aphra-fixture-9861981/');
+        }""")
+        for _ in range(100):
+            if "Aphra Fixture" in panel.inner_text("#li-people"):
+                break
+            panel.wait_for_timeout(100)
+        people_txt = panel.inner_text("#li-people")
+        check("Aphra Fixture, BA, LLM" in people_txt and "This profile" in people_txt, f"in-page move to a profile read: {people_txt!r}")
+        check(panel.input_value("#li-kind") == "recruiter" and panel.input_value("#poster-msg").startswith("Hi Aphra, I saw the opening for the Cloud Security Analyst (Fixture) role"),
+              f"recruiter message about the job: {panel.input_value('#poster-msg')!r}")
         ctx.close()
 finally:
     server.shutdown()

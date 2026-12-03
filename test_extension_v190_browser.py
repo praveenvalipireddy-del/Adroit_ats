@@ -133,6 +133,11 @@ def form(title, url_id):
 
 URL1 = "https://boards.greenhouse.io/fixturecombo/jobs/1"
 URL2 = "https://boards.greenhouse.io/fixturecombo/jobs/2"
+THANKS = URL2 + "/thanks"
+# the site's page after Submit, with the usual footer text (long enough not to look like a form step)
+THANKS_PAGE = ("<!doctype html><html><head><title>Application submitted</title></head><body><h1>Thank you for applying!</h1>"
+               "<p>We have received your application for this role (labelled fixture page).</p><footer>"
+               + "Fixture Combo Co careers - privacy notice, accessibility statement, equal opportunity employer. " * 6 + "</footer></body></html>")
 js_errors, shot = [], os.path.join(tmp_dir, "v190_form.png")
 try:
     with sync_playwright() as pw:
@@ -142,6 +147,7 @@ try:
         ext_id = sw.url.split("/")[2]
         ctx.route(URL1, lambda r: r.fulfill(status=200, content_type="text/html; charset=utf-8", body=form("Security Analyst", 1)))
         ctx.route(URL2, lambda r: r.fulfill(status=200, content_type="text/html; charset=utf-8", body=form("SOC Analyst", 2)))
+        ctx.route(THANKS, lambda r: r.fulfill(status=200, content_type="text/html; charset=utf-8", body=THANKS_PAGE))
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.on("pageerror", lambda e: js_errors.append("page: " + str(e)))
         page.goto(URL1)
@@ -207,6 +213,26 @@ try:
             panel.wait_for_timeout(100)
         check(val("#onsite") == "Yes" and len(ai_calls) == 1, f"same question on the next form: reused, no AI ({len(ai_calls)} AI calls)")
         check("reused from earlier applications" in panel.inner_text("#result-box"), f"result box says reused: {panel.inner_text('#result-box')!r}")
+
+        # Submit -> the site's thank-you page: still the same job; Mark as applied records it there
+        page.goto(THANKS)
+        page.bring_to_front()
+        panel.wait_for_timeout(1500)
+        check("SOC Analyst" in panel.inner_text("#job-title"), f"thank-you page keeps the job: {panel.inner_text('#job-title')!r}")
+        panel.click("#btn-mark-applied")
+        for _ in range(50):
+            if "Applied" in panel.inner_text("#btn-mark-applied") and "Saving" not in panel.inner_text("#btn-mark-applied"):
+                break
+            panel.wait_for_timeout(100)
+        check(panel.inner_text("#btn-mark-applied").strip() == "✓ Applied", f"the button confirms: {panel.inner_text('#btn-mark-applied')!r}")
+        conn = models.get_db_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT a.stage FROM applications a JOIN jobs j ON j.id = a.job_id WHERE a.candidate_id = ? AND j.url = ?", (C, URL2))
+        row2 = cur.fetchone()
+        cur.execute("SELECT COUNT(*) AS n FROM jobs WHERE LOWER(title) LIKE ? OR LOWER(title) LIKE ?", ("%application submitted%", "%thank you%"))
+        fake = cur.fetchone()["n"]
+        conn.close()
+        check(row2 and row2["stage"] == "Applied" and fake == 0, f"Applied on the real job, no 'Application submitted' job: {dict(row2) if row2 else None} / {fake}")
         ctx.close()
 finally:
     server.shutdown()

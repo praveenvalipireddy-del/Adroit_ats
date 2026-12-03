@@ -5,7 +5,7 @@
 //   JH.clearMarks()
 // It never submits the form. Filled fields get a green outline, AI answers amber, required fields left empty red.
 (() => {
-  if (window.JH && window.JH.version === 14) return;
+  if (window.JH && window.JH.version === 15) return;
 
   const GREEN = '#16a34a', AMBER = '#f59e0b', RED = '#dc2626';
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -92,6 +92,7 @@
         const arr = Array.isArray(d) ? d : (d['@graph'] || [d]);
         const jp = arr.find((x) => x && (x['@type'] === 'JobPosting' || (Array.isArray(x['@type']) && x['@type'].includes('JobPosting'))));
         if (!jp) continue;
+        job.posting = true;                              // the page publishes its own job posting
         job.title = norm(jp.title);
         const org = jp.hiringOrganization;
         job.company = norm(org && (org.name || (typeof org === 'string' ? org : '')));
@@ -903,6 +904,6 @@
     return { clicked: true, text: b.text };
   }
 
-  window.JH = { version: 14, authValue, fillCombos, readAnswers, fillLists, readPoster, readLinkedInPeople, readJob, fill, fillAnswers, markUnanswered, clearMarks, clickApply, clickNext, hasNext, formFieldCount,
+  window.JH = { version: 15, authValue, fillCombos, readAnswers, fillLists, readPoster, readLinkedInPeople, readJob, fill, fillAnswers, markUnanswered, clearMarks, clickApply, clickNext, hasNext, formFieldCount,
     _keyFor: keyFor, _labelOf: labelOf, _resumeInput: resumeInput };
 })();

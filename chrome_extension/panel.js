@@ -199,9 +199,17 @@ function linkedinPostingId(url) {
   return m ? m[1] : '';
 }
 
+// The site's page after Submit ("Application submitted", "Thank you for applying"): still the job just applied to -
+// never a job of its own (it was saved as a job called "Application already received").
+const CONFIRM_PAGE = /application (was |has been )?(submitted|received|already received|complete|completed|sent)|already applied|thank(s| you)[^.!]{0,40}(appl|interest|submit)|we('ve| have) received your application/i;
+const isConfirmPage = (read) => CONFIRM_PAGE.test(`${read.title || ''} ${String(read.description || '').slice(0, 400)}`);
+
 function continuesJob(known, read, openedByIt) {
   const ka = linkedinPostingId(known.url), kb = linkedinPostingId(read.url);
   if (ka && kb && ka !== kb) return false;
+  if (isConfirmPage(read)) return true;
+  // a page publishing its own job posting under another title is another job (two postings on one careers site)
+  if (read.posting && normTitle(read.title) && normTitle(known.title) && normTitle(read.title) !== normTitle(known.title)) return false;
   const a = normTitle(known.title), b = normTitle(read.title);
   const sameHost = [hostOf(known.url), hostOf(known.formUrl)].includes(hostOf(read.url));
   if (a && a === b && (!sameHost || !known.company || !read.company || known.company === read.company)) return true;
@@ -255,7 +263,7 @@ function placeJob(tab, read) {
   const known = st.jobs[base];
   if (known && hostOf(known.job.url) !== hostOf(st.server) && (forced || continuesJob(known.job, read, !!opener))) {
     // the job keeps its posting's link: an apply step's link changes, and Applied / "already on this job" go by the posting
-    known.job = isThin(read) ? { ...known.job, formUrl: read.url, fields: read.fields, isApplyStep: read.isApplyStep }
+    known.job = isThin(read) || isConfirmPage(read) ? { ...known.job, formUrl: read.url, fields: read.fields, isApplyStep: read.isApplyStep }
       : { ...read, company: read.company || known.job.company,
           description: (read.description || '').length >= (known.job.description || '').length ? read.description : known.job.description };
     known.used = Date.now();
@@ -274,7 +282,7 @@ function placeJob(tab, read) {
     st.tabJob[tab.id] = seen;
     return seen;
   }
-  if (!read.title || (GENERIC_TITLE.test(read.title) && isThin(read))) return null;   // nothing worth keeping (a sign-in page...)
+  if (!read.title || (GENERIC_TITLE.test(read.title) && isThin(read)) || isConfirmPage(read)) return null;   // a sign-in / thank-you page
   const key = 'j' + Date.now() + Math.random().toString(36).slice(2, 6);
   st.jobs[key] = { job: read, cid: st.cid, used: Date.now() };
   st.tabJob[tab.id] = key;
@@ -358,6 +366,7 @@ async function refreshStatus() {
     $('btn-save').classList.toggle('on', !!d.found);
     useSiteTailored(d.tailored, cid);
     showMessaged(d.messaged);
+    if (d.found && d.stage === 'Applied') { $('btn-mark-applied').textContent = '✓ Applied'; $('btn-mark-applied').classList.add('done'); }
     box.hidden = !d.found || d.stage === 'Saved';
     if (box.hidden) return;
     const who = (st.consultants.find((c) => c.id === cid) || {}).name || 'This consultant';
@@ -518,6 +527,8 @@ $('btn-poster-type').addEventListener('click', async () => {
 
 function renderJob(job, emptyText) {
   $('btn-save').classList.remove('on');
+  $('btn-mark-applied').textContent = '✓ Mark as applied';
+  $('btn-mark-applied').classList.remove('done');
   if (!job || !job.title) {
     $('job-logo').textContent = '?';
     $('job-company').textContent = emptyText || 'Open a job page';
@@ -947,16 +958,31 @@ async function autofill(opened) {
 
 // ------------------------------------------------------------- did you apply?
 async function markApplied() {
-  if (!st.job || !st.job.title || !st.cid) { flash('Open the job page first.', true); return; }
+  const btn = $('btn-mark-applied');
+  if (!st.job || !st.job.title || !st.cid) { showAppliedProblem('Open the job page first - Job Hunt cannot tell which job this is.'); return; }
+  btn.disabled = true;
+  btn.textContent = 'Saving…';
   try {
     const tailored = st.tailored && $('chk-resume').checked ? st.tailored.version_id : null;
     await api('/api/ext/applied', { method: 'POST', body: { candidate_id: st.cid, job: st.job, version_id: tailored } });
     $('applied-ask').hidden = true;
     $('applied-done').hidden = false;
+    btn.textContent = '✓ Applied';
+    btn.classList.add('done');
     flash('Marked as Applied in Job Hunt.');
     refreshStatus();
     keepAnswers();
-  } catch (e) { flash(e.message, true); }
+  } catch (e) {
+    btn.textContent = '✓ Mark as applied';
+    showAppliedProblem(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+function showAppliedProblem(text) {
+  const box = $('job-status');
+  box.hidden = false;
+  box.textContent = `⚠ Not marked as applied: ${text}`;
 }
 $('btn-applied').addEventListener('click', markApplied);
 $('btn-mark-applied').addEventListener('click', markApplied);

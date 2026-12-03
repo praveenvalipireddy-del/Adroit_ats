@@ -135,15 +135,16 @@ ANG_PROFILE = """<!doctype html><html><head><title>Angela Fixture | LinkedIn</ti
 <button aria-label="Message Angela Fixture" onclick="window.msgClicked = true">Message</button>
 <button aria-label="More actions" onclick="document.getElementById('dd').hidden = false">...</button>
 <div class="artdeco-dropdown__content" id="dd" hidden><div role="button" aria-label="Invite Angela Fixture to connect" onclick="openInvite()">Connect</div></div>
-</main><div id="dlg"></div>
+</main><div id="dlg" class="interop-outlet"></div>
 <script>
 function openInvite() {
   window.connectClicked = true;
-  document.getElementById('dlg').innerHTML = '<div role="dialog"><button id="addnote" aria-label="Add a note">Add a note</button><button id="nonote">Send without a note</button></div>';
-  document.getElementById('nonote').onclick = () => { window.sent = true; };
-  document.getElementById('addnote').onclick = () => {
-    document.querySelector('#dlg [role=dialog]').innerHTML = '<textarea name="message" maxlength="300"></textarea><button id="send">Send</button>';
-    document.getElementById('send').onclick = () => { window.sent = true; };
+  const sh = document.getElementById('dlg').shadowRoot || document.getElementById('dlg').attachShadow({ mode: 'open' });
+  sh.innerHTML = '<div role="dialog"><h2>Add a note to your invitation?</h2><button id="addnote">Add a note</button><button id="nonote">Send without a note</button></div>';
+  sh.getElementById('nonote').onclick = () => { window.sent = true; };
+  sh.getElementById('addnote').onclick = () => {
+    sh.querySelector('[role=dialog]').innerHTML = '<textarea name="message" maxlength="300"></textarea><button id="send">Send</button>';
+    sh.getElementById('send').onclick = () => { window.sent = true; };
   };
 }
 </script></body></html>"""
@@ -419,12 +420,23 @@ try:
         panel.click("#btn-poster-type")
         job_page.wait_for_selector("#jobhunt-li-helper", timeout=15000)
         for _ in range(100):
-            if job_page.evaluate("!!document.querySelector('textarea[name=message]') && document.querySelector('textarea[name=message]').value.length > 0"):
+            if job_page.evaluate("!!(document.getElementById('dlg').shadowRoot && document.getElementById('dlg').shadowRoot.querySelector('textarea[name=message]')) && (document.getElementById('dlg').shadowRoot && document.getElementById('dlg').shadowRoot.querySelector('textarea[name=message]')).value.length > 0"):
                 break
             job_page.wait_for_timeout(100)
-        note = job_page.evaluate("(document.querySelector('textarea[name=message]') || {}).value || ''")
+        note = job_page.evaluate("((document.getElementById('dlg').shadowRoot && document.getElementById('dlg').shadowRoot.querySelector('textarea[name=message]')) || {}).value || ''")
         check(note == ang_msg, f"Angela: note typed after ... -> Connect -> Add a note: {note!r} | {job_page.locator('#jobhunt-li-helper #steps').inner_text()!r}")
         check(job_page.evaluate("window.connectClicked === true && !window.msgClicked && !window.sent"), "Connect used (not Message), Send not clicked")
+        right = job_page.evaluate("getComputedStyle(document.getElementById('jobhunt-li-helper')).left")
+        check(right == "16px", f"the Job Hunt box moved left after typing, off LinkedIn's Send: {right}")
+        job_page.evaluate("document.getElementById('dlg').shadowRoot.getElementById('send').click()")     # the person clicks Send
+        for _ in range(100):
+            st_ = anon.post("/api/ext/job-status", headers=H, json={"candidate_id": C, "job": {"title": "Cloud Security Analyst (Fixture)",
+                                                                                               "company": "Fixture Dental Co", "url": JOB2_URL}}).get_json()
+            if st_.get("messaged") and "Angela Fixture" in st_["messaged"]["detail"]:
+                break
+            job_page.wait_for_timeout(100)
+        check(st_.get("messaged") and "Angela Fixture" in st_["messaged"]["detail"] and "connection note" in st_["messaged"]["detail"],
+              f"Send inside LinkedIn's shadow layer logged automatically: {st_.get('messaged')}")
         ctx.close()
 finally:
     server.shutdown()

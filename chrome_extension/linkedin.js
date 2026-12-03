@@ -12,7 +12,13 @@
   const NOTE_BOX = ['textarea[name="message"]', 'textarea#custom-message', 'div[role="dialog"] textarea'];
 
   const visible = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
-  const find = (sels, root = document) => { for (const s of sels) { const el = [...root.querySelectorAll(s)].find(visible); if (el) return el; } return null; };
+  // LinkedIn now draws its invitation and message windows inside a shadow root (#interop-outlet): search there too
+  function deepAll(sel, root = document, out = []) {
+    root.querySelectorAll(sel).forEach((e) => out.push(e));
+    root.querySelectorAll('*').forEach((n) => { if (n.shadowRoot && n !== host) deepAll(sel, n.shadowRoot, out); });
+    return out;
+  }
+  const find = (sels) => { for (const s of sels) { const el = deepAll(s).find(visible); if (el) return el; } return null; };
   const labelOf = (el) => ((el.getAttribute('aria-label') || '') + ' ' + (el.textContent || '')).trim().replace(/\s+/g, ' ');
 
   // The profile's own buttons (top card), never the messaging bar's or a "People also viewed" card's.
@@ -73,6 +79,8 @@
     .row .b{flex:1}
     button.go{background:#059669; border-color:#059669; color:#fff; height:40px; font-weight:700}
     .note{font-size:12px; color:#64748b; margin:0}
+    .box.mini textarea, .box.mini .row, .box.mini .note, .box.mini .lab{display:none}
+    .ttl{cursor:pointer}
   </style>
   <section class="box" role="dialog" aria-label="Job Hunt LinkedIn message">
     <div class="hd"><div class="logo">JH</div><div class="ttl">JOB HUNT</div><button class="x" id="x" aria-label="Close">×</button></div>
@@ -114,6 +122,7 @@
     if (!typeInto(box, text)) { replaceLast(`Couldn't type into the ${label} - use Copy and paste it.`, 'err'); return false; }
     replaceLast(`Typed your ${label}`);
     step('Check it and click Send on LinkedIn', 'todo');
+    shrink(true);
     return true;
   }
 
@@ -135,7 +144,7 @@
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function dialogButton(re) {
-    return [...document.querySelectorAll('[role="dialog"] button, .artdeco-modal button')]
+    return deepAll('[role="dialog"] button, .artdeco-modal button, [role="alertdialog"] button')
       .filter(visible).find((b) => re.test(labelOf(b)) && !SENDS.test(labelOf(b))) || null;
   }
 
@@ -146,7 +155,7 @@
     if (!more) return null;
     more.click();                                     // opens the "More" menu - it sends nothing
     await pause(600);
-    connect = [...document.querySelectorAll('[role="menuitem"], .artdeco-dropdown__item, .artdeco-dropdown__content [role="button"], [aria-label^="Invite"], [role="menu"] [aria-label], [role="menu"] div')]
+    connect = deepAll('[role="menuitem"], .artdeco-dropdown__item, .artdeco-dropdown__content [role="button"], [aria-label^="Invite"], [role="menu"] [aria-label], [role="menu"] div')
       .filter(visible).find((el) => /^(invite .* to connect|connect)\b/i.test(labelOf(el))) || null;
     return connect;
   }
@@ -172,8 +181,13 @@
       if (add) { add.click(); break; }                // opens the note box - it sends nothing
       await pause(250);
     }
-    if (!find(NOTE_BOX) && !dialogButton(/^add a (free )?note\b/i)) {
-      replaceLast('LinkedIn did not offer "Add a note" - click it yourself (or Copy and paste the text).', 'err');
+    // the note box inside LinkedIn's shadow layer is not seen by the page observer: wait for it and type
+    const box = await waitFor(NOTE_BOX, 6000);
+    if (box) {
+      stop();
+      if (!boxText(box)) fill(box, 'note');
+    } else {
+      replaceLast('LinkedIn did not show the note box - click "Add a note" yourself, then Type it again (or Copy and paste).', 'err');
     }
   }
 
@@ -219,6 +233,13 @@
     watchForNote();
   }
 
+  // small and on the left once the text is in, so LinkedIn's own Send button stays visible; JOB HUNT toggles it back
+  function shrink(on) {
+    root.querySelector('.box').classList.toggle('mini', on);
+    host.style.left = on ? '16px' : '';
+    host.style.right = on ? 'auto' : '16px';
+  }
+  root.querySelector('.ttl').addEventListener('click', () => shrink(!root.querySelector('.box').classList.contains('mini')));
   $('x').addEventListener('click', close);
   $('nosend').addEventListener('click', close);
   $('copy').addEventListener('click', () => navigator.clipboard.writeText($('txt').value).then(() => step('Copied - paste it into LinkedIn\'s box')));
@@ -251,7 +272,8 @@
   // LinkedIn's own Send, clicked by the person, after Job Hunt typed the text: logged without "I sent it" (people
   // forget it). Job Hunt still never clicks Send itself.
   document.addEventListener('click', (e) => {
-    const b = e.target && e.target.closest ? e.target.closest('button') : null;
+    // the real target, also inside LinkedIn's shadow layer (e.target there is only the layer's host)
+    const b = (e.composedPath ? e.composedPath() : [e.target]).find((n) => n && n.tagName === 'BUTTON') || null;
     if (!b || !draft || logged || host.contains(b) || !/^send\b/i.test(labelOf(b))) return;
     const box = find(sentAs === 'message' ? MSG_BOX : NOTE_BOX);
     if (box && !boxText(box) && !/without a note/i.test(labelOf(b))) return;   // an empty box - nothing of Job Hunt's sent (edits are fine)

@@ -7,7 +7,8 @@
   window.__jhLiLoaded = true;
 
   const MSG_BOX = ['div.msg-form__contenteditable[contenteditable="true"]', '.msg-form div[role="textbox"][contenteditable="true"]',
-    'div[role="textbox"][contenteditable="true"]'];
+    'div[role="textbox"][contenteditable="true"]', '.msg-form textarea', '.msg-overlay-conversation-bubble textarea',
+    '.msg-overlay-conversation-bubble [contenteditable="true"]', '.artdeco-modal [contenteditable="true"]', 'textarea[name="body"]'];
   const NOTE_BOX = ['textarea[name="message"]', 'textarea#custom-message', 'div[role="dialog"] textarea'];
 
   const visible = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
@@ -145,7 +146,7 @@
     if (!more) return null;
     more.click();                                     // opens the "More" menu - it sends nothing
     await pause(600);
-    connect = [...document.querySelectorAll('[role="menuitem"], .artdeco-dropdown__item, [role="menu"] [aria-label], [role="menu"] div')]
+    connect = [...document.querySelectorAll('[role="menuitem"], .artdeco-dropdown__item, .artdeco-dropdown__content [role="button"], [aria-label^="Invite"], [role="menu"] [aria-label], [role="menu"] div')]
       .filter(visible).find((el) => /^(invite .* to connect|connect)\b/i.test(labelOf(el))) || null;
     return connect;
   }
@@ -191,7 +192,7 @@
     // window - type straight into it
     const onCompose = /^\/messaging\//.test(location.pathname);
     step(onCompose ? 'Opened the message' : 'Opened the profile');
-    if (onCompose || find(MSG_BOX)) {
+    if (onCompose || (draft.k === 'message' && find(MSG_BOX))) {
       sentAs = 'message';
       const box = await waitFor(MSG_BOX, 10000);
       if (box) { fillSubject(); fill(box, 'message'); return; }

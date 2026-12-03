@@ -513,7 +513,9 @@ $('btn-poster-type').addEventListener('click', async () => {
   if (!pick || !pick.url) { flash('Pick a person, or paste their LinkedIn profile link (linkedin.com/in/...).', true); return; }
   if (!text) { flash('Write the message first.', true); return; }
   const job = st.liJob || {};
-  const draft = { c: st.cid, k: 'message', w: $('li-kind').value, m: text, n: pick.name || '',
+  const how = $('li-how').value === 'message' ? 'message' : 'note';
+  if (how === 'note' && text.length > NOTE_LIMIT) { flash(`A connection note allows ${NOTE_LIMIT} characters - shorten the message, or send it as a Message.`, true); return; }
+  const draft = { c: st.cid, k: how, w: $('li-kind').value, m: text, n: pick.name || '',
                   j: { title: job.title || 'Recruiter post', company: job.company || '', url: job.url || '' } };
   const here = await targetTab();
   if (here && LI_PROFILE_PAGE.test(here.url || '') && here.url.split(/[?#]/)[0].replace(/\/?$/, '/') === pick.url) {

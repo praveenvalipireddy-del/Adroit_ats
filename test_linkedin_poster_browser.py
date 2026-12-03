@@ -128,6 +128,25 @@ COMPOSE_PAGE = """<!doctype html><html><head><title>Messaging | LinkedIn</title>
 <input name="subject" placeholder="Subject (optional)">
 <div class="msg-form__contenteditable" contenteditable="true" role="textbox" aria-label="Write a message..." style="min-height:40px"></div>
 <button id="send" onclick="window.sent = true">Send</button></main></body></html>"""
+ANG_URL = "https://www.linkedin.com/in/angela-fixture/"
+ANG_PROFILE = """<!doctype html><html><head><title>Angela Fixture | LinkedIn</title></head><body><main><h1>Angela Fixture</h1>
+<div class="text-body-medium">Bilingual Senior Talent Acquisition Partner @Fixture Dental Co</div>
+<button aria-label="Follow Angela Fixture">Follow</button>
+<button aria-label="Message Angela Fixture" onclick="window.msgClicked = true">Message</button>
+<button aria-label="More actions" onclick="document.getElementById('dd').hidden = false">...</button>
+<div class="artdeco-dropdown__content" id="dd" hidden><div role="button" aria-label="Invite Angela Fixture to connect" onclick="openInvite()">Connect</div></div>
+</main><div id="dlg"></div>
+<script>
+function openInvite() {
+  window.connectClicked = true;
+  document.getElementById('dlg').innerHTML = '<div role="dialog"><button id="addnote" aria-label="Add a note">Add a note</button><button id="nonote">Send without a note</button></div>';
+  document.getElementById('nonote').onclick = () => { window.sent = true; };
+  document.getElementById('addnote').onclick = () => {
+    document.querySelector('#dlg [role=dialog]').innerHTML = '<textarea name="message" maxlength="300"></textarea><button id="send">Send</button>';
+    document.getElementById('send').onclick = () => { window.sent = true; };
+  };
+}
+</script></body></html>"""
 REC_URL = "https://www.linkedin.com/in/rita-recruiter-fixture/"
 # a recruiter's profile, not connected: Connect is under More; Connect opens a dialog with "Add a note" (all fixtures)
 REC_PROFILE = """<!doctype html><html><head><title>Rita Recruiter (fixture profile)</title></head><body><main><h1>Rita Recruiter</h1>
@@ -168,6 +187,7 @@ try:
         ctx.route("https://www.linkedin.com/feed/update/urn:li:activity:7000000000000000001/", html(POST_PAGE))
         ctx.route("https://www.linkedin.com/in/hana-hirer-fixture/", html(PROFILE))
         ctx.route(REC_URL, html(REC_PROFILE))
+        ctx.route(ANG_URL, html(ANG_PROFILE))
         ctx.route(ALUM_URL, html(ALUM_PROFILE))
         ctx.route(re.compile(r"https://www\.linkedin\.com/messaging/compose/.*"), html(COMPOSE_PAGE))
         ctx.route(NEW_POST_URL, html(NEW_POST))
@@ -242,6 +262,7 @@ try:
         # A tab the extension opens itself is not routed by Playwright (it would load the real linkedin.com): the panel's
         # tabs.create is captured, and the same link is opened in a routed page - the extension's background sees it alike.
         panel.evaluate("() => { chrome.tabs.create = (o) => { window.__opened = o.url; return Promise.resolve({}); }; }")
+        panel.select_option("#li-how", "message")          # Message / InMail (the default is a connection note)
         panel.click("#btn-poster-type")
         opened = panel.evaluate("() => window.__opened || ''")
         check(opened.startswith("https://www.linkedin.com/in/hana-hirer-fixture/#jh-li="), f"profile opened with the draft: {opened[:80]}")
@@ -275,6 +296,7 @@ try:
               "Would you be open to referring me? Thank you!", f"referral message: {ref!r}")
         # the referral typed through LinkedIn's compose page (Premium / InMail): Message link followed, Subject + message typed
         panel.evaluate("() => { window.__opened = ''; }")
+        panel.select_option("#li-how", "message")          # Message / InMail (the default is a connection note)
         panel.click("#btn-poster-type")
         opened = panel.evaluate("() => window.__opened || ''")
         check(opened.startswith(ALUM_URL + "#jh-li="), f"referral profile opened with the draft: {opened[:70]}")
@@ -337,6 +359,7 @@ try:
                 break
             panel.wait_for_timeout(100)
         check("This profile" in panel.inner_text("#li-people") and panel.input_value("#li-kind") == "recruiter", f"profile card: {panel.inner_text('#li-people')!r}")
+        panel.select_option("#li-how", "note")
         rec_msg = panel.input_value("#poster-msg")
         check(rec_msg == "Hi Rita, I saw the opening for the Cloud Security Analyst (Fixture) role at Fixture Dental Co. "
               "I'm interested in this position and would love to connect. Thank you!", f"recruiter message about the last job: {rec_msg!r}")
@@ -382,6 +405,26 @@ try:
         check("Aphra Fixture, BA, LLM" in people_txt and "This profile" in people_txt, f"in-page move to a profile read: {people_txt!r}")
         check(panel.input_value("#li-kind") == "recruiter" and panel.input_value("#poster-msg").startswith("Hi Aphra, I saw the opening for the Cloud Security Analyst (Fixture) role"),
               f"recruiter message about the job: {panel.input_value('#poster-msg')!r}")
+
+        # a profile whose main button is Follow, with Message too and Connect under "...": the default "Connection
+        # request + note" opens ... -> Connect -> Add a note and types it - never Message (InMail credits), never Send
+        job_page.goto(ANG_URL)
+        job_page.bring_to_front()
+        for _ in range(100):
+            if "Angela Fixture" in panel.inner_text("#li-people"):
+                break
+            panel.wait_for_timeout(100)
+        check(panel.input_value("#li-how") == "note", "Connection request + note is the default")
+        ang_msg = panel.input_value("#poster-msg")
+        panel.click("#btn-poster-type")
+        job_page.wait_for_selector("#jobhunt-li-helper", timeout=15000)
+        for _ in range(100):
+            if job_page.evaluate("!!document.querySelector('textarea[name=message]') && document.querySelector('textarea[name=message]').value.length > 0"):
+                break
+            job_page.wait_for_timeout(100)
+        note = job_page.evaluate("(document.querySelector('textarea[name=message]') || {}).value || ''")
+        check(note == ang_msg, f"Angela: note typed after ... -> Connect -> Add a note: {note!r} | {job_page.locator('#jobhunt-li-helper #steps').inner_text()!r}")
+        check(job_page.evaluate("window.connectClicked === true && !window.msgClicked && !window.sent"), "Connect used (not Message), Send not clicked")
         ctx.close()
 finally:
     server.shutdown()

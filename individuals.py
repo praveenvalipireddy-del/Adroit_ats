@@ -24,7 +24,7 @@ PAID_SOURCES = ("Naukri", "Recruiter Post", "ZipRecruiter", "Monster")     # eac
 # Routes an Individual may use (Flask endpoint -> methods). Everything else is refused (403) - an allowlist, so a
 # route added later stays closed to them until it is listed here.
 ALLOWED = {
-    "home": {"GET"}, "login": {"GET", "POST"}, "logout": {"GET"}, "dashboard": {"GET"}, "static": {"GET"},
+    "home": {"GET"}, "privacy": {"GET"}, "login": {"GET", "POST"}, "logout": {"GET"}, "dashboard": {"GET"}, "static": {"GET"},
     "api_stats": {"GET"},
     "api_consultants": {"GET"},                                  # no POST: one profile only
     "api_consultant_detail": {"GET", "PUT"},                     # no DELETE

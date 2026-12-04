@@ -266,6 +266,15 @@ def _static_cache_headers(resp):
 def home():
     return redirect(url_for("dashboard"))
 
+PRIVACY_UPDATED = "4 December 2026"
+
+
+@app.route("/privacy")
+def privacy():
+    """The public privacy policy (Job Hunt and the Autofill extension) - needed for the Chrome Web Store listing."""
+    return render_template("privacy.html", updated=PRIVACY_UPDATED)
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if current_user():

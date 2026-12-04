@@ -5,7 +5,7 @@
 //   JH.clearMarks()
 // It never submits the form. Filled fields get a green outline, AI answers amber, required fields left empty red.
 (() => {
-  if (window.JH && window.JH.version === 15) return;
+  if (window.JH && window.JH.version === 16) return;
 
   const GREEN = '#16a34a', AMBER = '#f59e0b', RED = '#dc2626';
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -341,6 +341,8 @@
       const dt = new DataTransfer();
       dt.items.add(file);
       input.files = dt.files;
+      window.__jhResumeFile = file;
+      window.__jhResumeInput = input;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
       return input.files && input.files.length === 1;
@@ -697,6 +699,36 @@
   }
   const profileValue = (p, key, label) => (AUTH_KEYS.has(key) ? authValue(p, key, label) : p[key]);
 
+  // ---------------- did the site take the resume? Custom uploaders (Avature, some Workday / iCIMS pages) ignore a file
+  // set on their hidden input: the file name never appears. Then a drop on the upload area is tried; if the page
+  // still doesn't show it, the panel says so instead of "Resume attached".
+  function pageShowsResume() {
+    const file = window.__jhResumeFile, inp = window.__jhResumeInput;
+    if (!file) return false;
+    const name = file.name.toLowerCase(), base = name.replace(/\.[a-z0-9]+$/, '');
+    const txt = (document.body.innerText || '').toLowerCase();
+    if (txt.includes(name) || txt.includes(base)) return true;
+    if (inp && inp.isConnected && isShown(inp) && inp.files && inp.files.length) return true;   // a visible file box shows the name itself
+    const near = inp && inp.isConnected ? (inp.closest('[class*="upload" i], [class*="file" i], [class*="attach" i], [class*="drop" i]') || inp.parentElement) : null;
+    return !!(near && /success|uploaded|attached|\.docx|\.pdf/i.test(textOf(near)));
+  }
+
+  async function verifyResume() {
+    const file = window.__jhResumeFile, inp = window.__jhResumeInput;
+    if (!file) return { checked: false };
+    for (let i = 0; i < 8; i++) { if (pageShowsResume()) return { checked: true, confirmed: true }; await pause(300); }
+    const zone = (inp && inp.isConnected && inp.closest('[class*="drop" i], [class*="upload" i], [class*="attach" i], label'))
+      || Array.from(document.querySelectorAll('[class*="drop" i], [class*="upload" i], button, [role="button"], label'))
+        .filter(isShown).find((el) => /upload|resume|\bcv\b|drop|attach/i.test(textOf(el)) && !/cover/i.test(textOf(el)));
+    if (zone) {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      for (const t of ['dragenter', 'dragover', 'drop']) zone.dispatchEvent(new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: dt }));
+      for (let i = 0; i < 10; i++) { if (pageShowsResume()) return { checked: true, confirmed: true, dropped: true }; await pause(300); }
+    }
+    return { checked: true, confirmed: false };
+  }
+
   // ---------------- the main fill
   function fill(profile, resume) {
     clearMarks();
@@ -904,6 +936,6 @@
     return { clicked: true, text: b.text };
   }
 
-  window.JH = { version: 15, authValue, fillCombos, readAnswers, fillLists, readPoster, readLinkedInPeople, readJob, fill, fillAnswers, markUnanswered, clearMarks, clickApply, clickNext, hasNext, formFieldCount,
+  window.JH = { version: 16, verifyResume, authValue, fillCombos, readAnswers, fillLists, readPoster, readLinkedInPeople, readJob, fill, fillAnswers, markUnanswered, clearMarks, clickApply, clickNext, hasNext, formFieldCount,
     _keyFor: keyFor, _labelOf: labelOf, _resumeInput: resumeInput };
 })();

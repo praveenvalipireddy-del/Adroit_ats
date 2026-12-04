@@ -867,6 +867,12 @@ async function autofill(opened) {
       res.filled.push(...r.filled); res.questions.push(...r.questions); res.needsYou.push(...r.needsYou);
       res.resumeAttached = res.resumeAttached || r.resumeAttached; res.fieldsSeen += r.fieldsSeen;
     }
+    // the site really took the resume? (a custom uploader can ignore it - then it is said, not "Resume attached")
+    if (res.resumeAttached) {
+      const checks = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: () => (window.JH && window.JH.verifyResume ? window.JH.verifyResume() : null) });
+      const done = checks.map((c) => c.result).filter((r) => r && r.checked);
+      res.resumeConfirmed = !done.length || done.some((r) => r.confirmed);
+    }
     // Workday's own lists (Country, Country Phone Code, State ...): opened and picked, after the plain fields
     const lists = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: (p) => (window.JH && window.JH.fillLists ? window.JH.fillLists(p) : null), args: [fillProfile()] });
     for (const f of lists) {
@@ -931,8 +937,9 @@ async function autofill(opened) {
     st.lastFill = res;
     const lines = [
       [`var(--green)`, `${res.filled.length} field${res.filled.length === 1 ? '' : 's'} filled from ${esc(st.profile.profile.full_name)}'s profile`],
-      resume ? [res.resumeAttached ? 'var(--green)' : 'var(--red)', res.resumeAttached ? `Resume attached (${esc(resume.filename)})`
-        : `Resume not attached - this page has no upload box Job Hunt can fill. <button class="link-btn" id="btn-res-dl2">⬇ Download ${esc(resume.filename)}</button> and upload it on the page.`] : null,
+      resume ? (res.resumeAttached && res.resumeConfirmed ? ['var(--green)', `Resume attached (${esc(resume.filename)})`]
+        : res.resumeAttached ? ['var(--amber)', `The site didn't show the resume after Job Hunt attached it (its uploader may ignore it). <button class="link-btn" id="btn-res-dl2">⬇ Download ${esc(resume.filename)}</button> and upload it on the page yourself.`]
+        : ['var(--red)', `Resume not attached - this page has no upload box Job Hunt can fill. <button class="link-btn" id="btn-res-dl2">⬇ Download ${esc(resume.filename)}</button> and upload it on the page.`]) : null,
       ai.filled.length ? ['var(--amber)', `${ai.filled.length} answer${ai.filled.length === 1 ? '' : 's'} written by AI - please check them`] : null,
       ai.reused && ai.reused.length ? ['var(--amber)', `${ai.reused.length} answer${ai.reused.length === 1 ? '' : 's'} reused from earlier applications (no AI) - please check them`] : null,
       res.aiError ? ['var(--red)', `AI answers unavailable: ${esc(res.aiError)}`] : null,

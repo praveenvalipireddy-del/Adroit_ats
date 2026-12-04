@@ -134,15 +134,20 @@ ANG_PROFILE = """<!doctype html><html><head><title>Angela Fixture | LinkedIn</ti
 <button aria-label="Follow Angela Fixture">Follow</button>
 <button aria-label="Message Angela Fixture" onclick="window.msgClicked = true">Message</button>
 <button aria-label="More actions" onclick="document.getElementById('dd').hidden = false">...</button>
-<div class="artdeco-dropdown__content" id="dd" hidden><div role="button" aria-label="Invite Angela Fixture to connect" onclick="openInvite()">Connect</div></div>
+<div class="artdeco-dropdown__content" id="dd" hidden><div class="row"><svg width="16" height="16" aria-hidden="true"></svg><span onclick="openInvite()">Connect</span></div></div>
 </main><div id="dlg" class="interop-outlet"></div>
 <script>
 function openInvite() {
   window.connectClicked = true;
   const sh = document.getElementById('dlg').shadowRoot || document.getElementById('dlg').attachShadow({ mode: 'open' });
-  sh.innerHTML = '<div role="dialog"><h2>Add a note to your invitation?</h2><button id="addnote">Add a note</button><button id="nonote">Send without a note</button></div>';
+  sh.innerHTML = '<div role="dialog"><h2>Add a note to your invitation?</h2><button id="nonote">Send without a note</button></div>';
   sh.getElementById('nonote').onclick = () => { window.sent = true; };
-  sh.getElementById('addnote').onclick = () => {
+  setTimeout(() => {
+    const add = document.createElement('button'); add.id = 'addnote'; add.textContent = 'Add a note';
+    sh.querySelector('[role=dialog]').appendChild(add);
+    add.onclick = addNote;
+  }, 7000);
+  const addNote = () => {
     sh.querySelector('[role=dialog]').innerHTML = '<textarea name="message" maxlength="300"></textarea><button id="send">Send</button>';
     sh.getElementById('send').onclick = () => { window.sent = true; };
   };
@@ -419,7 +424,7 @@ try:
         ang_msg = panel.input_value("#poster-msg")
         panel.click("#btn-poster-type")
         job_page.wait_for_selector("#jobhunt-li-helper", timeout=15000)
-        for _ in range(100):
+        for _ in range(250):                    # "Add a note" shows after 7 seconds
             if job_page.evaluate("!!(document.getElementById('dlg').shadowRoot && document.getElementById('dlg').shadowRoot.querySelector('textarea[name=message]')) && (document.getElementById('dlg').shadowRoot && document.getElementById('dlg').shadowRoot.querySelector('textarea[name=message]')).value.length > 0"):
                 break
             job_page.wait_for_timeout(100)

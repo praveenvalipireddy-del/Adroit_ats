@@ -5,11 +5,21 @@
 //   JH.clearMarks()
 // It never submits the form. Filled fields get a green outline, AI answers amber, required fields left empty red.
 (() => {
-  if (window.JH && window.JH.version === 16) return;
+  if (window.JH && window.JH.version === 17) return;
 
   const GREEN = '#16a34a', AMBER = '#f59e0b', RED = '#dc2626';
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
   const textOf = (n) => (n ? norm(n.innerText || n.textContent) : '');
+  // Some sites (LinkedIn's newer windows, web-component careers pages) put the form in an open shadow root:
+  // field lookups search there too. rootOf(el) is the document or shadow root the element lives in.
+  function deepAll(sel, root = document, out = []) {
+    root.querySelectorAll(sel).forEach((e) => out.push(e));
+    root.querySelectorAll('*').forEach((n) => { if (n.shadowRoot && n.id !== 'jobhunt-li-helper') deepAll(sel, n.shadowRoot, out); });
+    return out;
+  }
+  const deepOne = (sel) => deepAll(sel)[0] || null;
+  const rootOf = (el) => (el && el.getRootNode ? el.getRootNode() : document);
+  const byId = (el, id) => { const r = rootOf(el); return (r.getElementById ? r.getElementById(id) : null) || document.getElementById(id); };
   const SKIP_TYPES = /^(hidden|submit|button|reset|image|password|search)$/i;
 
   // ---------------- reading the job
@@ -175,9 +185,9 @@
     const al = el.getAttribute('aria-label');
     if (al) parts.push(al);
     const lb = el.getAttribute('aria-labelledby');
-    if (lb) lb.split(/\s+/).forEach((id) => { const n = document.getElementById(id); if (n) parts.push(textOf(n)); });
+    if (lb) lb.split(/\s+/).forEach((id) => { const n = byId(el, id); if (n) parts.push(textOf(n)); });
     if (el.id) {
-      try { const l = document.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l) parts.push(textOf(l)); } catch (e) { /* ignore */ }
+      try { const l = rootOf(el).querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l) parts.push(textOf(l)); } catch (e) { /* ignore */ }
     }
     const wrap = el.closest('label');
     if (wrap) parts.push(textOf(wrap));
@@ -192,7 +202,7 @@
     if (fs) { const lg = fs.querySelector('legend'); if (lg && textOf(lg)) return textOf(lg); }
     const lb = input.closest('[role="radiogroup"],[role="group"]');
     if (lb) {
-      const t = lb.getAttribute('aria-label') || (lb.getAttribute('aria-labelledby') && textOf(document.getElementById(lb.getAttribute('aria-labelledby'))));
+      const t = lb.getAttribute('aria-label') || (lb.getAttribute('aria-labelledby') && textOf(byId(lb, lb.getAttribute('aria-labelledby'))));
       if (t) return norm(t);
     }
     // the nearest question text above the whole group
@@ -200,7 +210,7 @@
     let c = input.parentElement;
     for (let i = 0; i < 7 && c && c !== document.body; i++, c = c.parentElement) {
       const all = name ? c.querySelectorAll(`input[name="${CSS.escape(name)}"]`) : [input];
-      if (all.length < (name ? document.querySelectorAll(`input[name="${CSS.escape(name)}"]`).length : 1)) continue;
+      if (all.length < (name ? rootOf(input).querySelectorAll(`input[name="${CSS.escape(name)}"]`).length : 1)) continue;
       const l = Array.from(c.querySelectorAll('label, legend, [class*="label" i], [class*="question" i], p, h3, h4, span'))
         .find((n) => !n.querySelector('input') && !n.contains(input) && textOf(n).length > 2 && !all[0].closest('label')?.contains(n) &&
               !Array.from(all).some((r) => optionLabel(r) === textOf(n)));
@@ -211,7 +221,7 @@
 
   function optionLabel(input) {
     if (input.id) {
-      try { const l = document.querySelector(`label[for="${CSS.escape(input.id)}"]`); if (l) return textOf(l); } catch (e) { /* ignore */ }
+      try { const l = rootOf(input).querySelector(`label[for="${CSS.escape(input.id)}"]`); if (l) return textOf(l); } catch (e) { /* ignore */ }
     }
     const wrap = input.closest('label');
     if (wrap) return textOf(wrap);
@@ -318,7 +328,7 @@
   }
 
   function clearMarks() {
-    document.querySelectorAll('[data-jh-mark]').forEach((el) => {
+    deepAll('[data-jh-mark]').forEach((el) => {
       el.style.removeProperty('outline');
       el.style.removeProperty('outline-offset');
       el.removeAttribute('data-jh-mark');
@@ -439,7 +449,7 @@
   async function shownOptions(timeout = 2500) {
     const end = Date.now() + timeout;
     while (Date.now() < end) {
-      const opts = Array.from(document.querySelectorAll('[role="option"], [data-automation-id="promptOption"], [id*="-option-"]')).filter(isShown);
+      const opts = deepAll('[role="option"], [data-automation-id="promptOption"], [id*="-option-"]').filter(isShown);
       if (opts.length) return opts.map((o) => ({ text: textOf(o), el: o }));
       await pause(120);
     }
@@ -536,7 +546,10 @@
         if (!name) name = norm((link.innerText || '').split('\n')[0]);
       }
       // nothing on the page names them: the profile id itself ("shrushtiba-gohil-62a6aa287" -> "Shrushtiba Gohil")
-      if (!name) name = m[1].split('-').filter((w) => !/\d/.test(w)).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+      if (!name) {
+        const words = m[1].split('-').filter((w) => w && !/\d/.test(w));
+        if (words.length >= 2) name = words.map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');   // "shrushtiba-gohil-62a6" -> a name
+      }
       return { name: name.slice(0, 100), title: title.slice(0, 140), url };
     }
     const actor = document.querySelector('.update-components-actor, .feed-shared-actor, [data-view-name="feed-actor"]');
@@ -631,7 +644,7 @@
   async function fillCombos(profile) {
     const p = profile || {};
     const out = { filled: [], needsYou: [], questions: [], seen: 0 };
-    for (const el of Array.from(document.querySelectorAll('[data-jh-combo="1"]')).filter(isShown)) {
+    for (const el of deepAll('[data-jh-combo="1"]').filter(isShown)) {
       out.seen++;
       const label = el.getAttribute('data-jh-label') || '';
       if (comboValue(el)) continue;                   // chosen already
@@ -663,11 +676,11 @@
   function readAnswers(ids) {
     const out = {};
     for (const id of ids || []) {
-      const el = document.querySelector(`[data-jh-id="${CSS.escape(id)}"]`);
+      const el = deepOne(`[data-jh-id="${CSS.escape(id)}"]`);
       if (!el) continue;
       let v = '';
       if (el.type === 'radio') {
-        const group = el.name ? Array.from(document.querySelectorAll(`input[name="${CSS.escape(el.name)}"]`)) : [el];
+        const group = el.name ? Array.from(rootOf(el).querySelectorAll(`input[name="${CSS.escape(el.name)}"]`)) : [el];
         const on = group.find((r) => r.checked);
         v = on ? optionLabel(on) : '';
       } else if (el.tagName === 'SELECT') {
@@ -729,13 +742,57 @@
     return { checked: true, confirmed: false };
   }
 
+  // ---------------- a date box asking when the person can start: the notice period as a date
+  function noticeDate(notice) {
+    const t = String(notice || '').toLowerCase();
+    let days = null;
+    if (/immediate|asap|right away|now\b/.test(t)) days = 0;
+    const m = t.match(/(\d+)\s*(day|week|month)/);
+    if (m) days = parseInt(m[1], 10) * (m[2] === 'week' ? 7 : m[2] === 'month' ? 30 : 1);
+    if (days == null) return '';
+    const d = new Date(Date.now() + days * 86400000);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  // ---------------- search-as-you-type place boxes (Lever's "Current location"): the city is typed, the site's
+  // suggestion for it is clicked - else the site clears the box. Async: the panel awaits it after fill().
+  const PLACE_OPTIONS = '[role="option"], .dropdown-location, .dropdown-results > *, [class*="suggestion" i] li, [class*="suggestion" i] > div, ' +
+    '[class*="autocomplete" i] li, [class*="autocomplete" i] [class*="item" i], .pac-item';
+  async function fillPlaces(profile) {
+    const p = profile || {};
+    const out = { filled: [], needsYou: [] };
+    for (const el of deepAll('[data-jh-place="1"]').filter(isShown)) {
+      const label = el.getAttribute('data-jh-label') || 'Location';
+      const city = norm(p.city || String(p.location || '').split(',')[0]);
+      if (!city) continue;
+      const before = el.value;
+      typeInto(el, city);
+      for (const t of ['keydown', 'keyup']) el.dispatchEvent(new KeyboardEvent(t, { key: 'a', bubbles: true }));
+      let pick = null;
+      const want = [city, p.state, p.country].filter(Boolean).map((x) => String(x).toLowerCase());
+      for (let i = 0; i < 12 && !pick; i++) {
+        await pause(250);
+        const opts = deepAll(PLACE_OPTIONS).filter(isShown).map((o) => ({ el: o, text: textOf(o).toLowerCase() })).filter((o) => o.text.includes(want[0]));
+        opts.sort((a, b) => want.filter((w) => b.text.includes(w)).length - want.filter((w) => a.text.includes(w)).length);
+        pick = opts[0] || null;
+      }
+      if (pick) { press(pick.el); await pause(300); mark(el, GREEN, 'Filled by Job Hunt (location)'); out.filled.push(label.slice(0, 60)); }
+      else {
+        typeInto(el, before);                       // no list came: the full location stays as typed
+        await pause(300);
+        if (!norm(el.value)) { mark(el, RED, 'Type the city and pick it from the list'); out.needsYou.push(label.slice(0, 80)); }
+      }
+    }
+    return out;
+  }
+
   // ---------------- the main fill
   function fill(profile, resume) {
     clearMarks();
     const result = { filled: [], questions: [], needsYou: [], resumeAttached: false, fieldsSeen: 0, frame: location.href };
     const p = profile || {};
     const doneGroups = new Set();
-    const els = Array.from(document.querySelectorAll('input, select, textarea'));
+    const els = deepAll('input, select, textarea');
 
     // resume upload
     const files = fileInputs(document).filter((e) => !e.disabled);
@@ -767,7 +824,7 @@
         const name = el.name || el.id;
         if (!name || doneGroups.has(name)) continue;
         doneGroups.add(name);
-        const group = el.name ? Array.from(document.querySelectorAll(`input[name="${CSS.escape(el.name)}"]`)) : [el];
+        const group = el.name ? Array.from(rootOf(el).querySelectorAll(`input[name="${CSS.escape(el.name)}"]`)) : [el];
         const anyShown = group.some((r) => isShown(r) || (r.closest('label') && isShown(r.closest('label'))));
         if (!anyShown) continue;
         if (el.type === 'checkbox' && group.length === 1) continue;          // consents / single ticks: left for you
@@ -843,11 +900,22 @@
         continue;
       }
 
+      // a date box: only a start date, worked out from the notice period; never text in a date box
+      if (el.type === 'date') {
+        val = key === 'notice_period' ? noticeDate(p.notice_period) : '';
+        if (!val) { mark(el, RED, 'Pick this date yourself'); result.needsYou.push(label.split(' | ')[0].slice(0, 80)); continue; }
+      }
       if (val) {
         if (el.type === 'number') val = String(val).replace(/[^0-9.]/g, '');
         setValue(el, String(val));
         mark(el, GREEN, `Filled by Job Hunt (${key})`);
         result.filled.push(label.split(' | ')[0].slice(0, 60));
+        // a search-as-you-type place box (Lever's location): fillPlaces() picks the site's suggestion
+        if ((key === 'location' || key === 'city') && (el.getAttribute('autocomplete') === 'off' || /location|city|place/i.test(`${el.className} ${el.getAttribute('data-qa') || ''}`)
+            || /(^|\.)lever\.co$/.test(location.hostname))) {
+          el.setAttribute('data-jh-place', '1');
+          el.setAttribute('data-jh-label', label.split(' | ')[0].slice(0, 200));
+        }
       } else {
         result.questions.push({ id: idFor(el), label: label.split(' | ')[0], options: [], kind: el.tagName === 'TEXTAREA' ? 'long' : 'text', required: isRequired(el, label) });
       }
@@ -858,14 +926,14 @@
   async function fillAnswers(answers) {
     const out = { filled: [], left: [] };
     for (const [id, value] of Object.entries(answers || {})) {
-      const el = document.querySelector(`[data-jh-id="${CSS.escape(id)}"]`);
+      const el = deepOne(`[data-jh-id="${CSS.escape(id)}"]`);
       if (!el) continue;
       if (el.getAttribute('data-jh-combo') === '1') {
         if (!comboValue(el) && await pickCombo(el, value, false)) { mark(el, AMBER, 'AI answer - please check'); out.filled.push(id); } else out.left.push(id);
         continue;
       }
       if (el.type === 'radio') {
-        const group = el.name ? Array.from(document.querySelectorAll(`input[name="${CSS.escape(el.name)}"]`)) : [el];
+        const group = el.name ? Array.from(rootOf(el).querySelectorAll(`input[name="${CSS.escape(el.name)}"]`)) : [el];
         const m = pickOption(group.map((r) => ({ text: optionLabel(r), el: r })), value);
         const box = el.closest('fieldset') || el.closest('[role="radiogroup"]') || el.parentElement?.parentElement || el.parentElement;
         if (m) { check(m.el); mark(box, AMBER, 'AI answer - please check'); out.filled.push(id); } else out.left.push(id);
@@ -885,7 +953,7 @@
   function markUnanswered(ids) {
     let n = 0;
     for (const id of ids || []) {
-      const el = document.querySelector(`[data-jh-id="${CSS.escape(id)}"]`);
+      const el = deepOne(`[data-jh-id="${CSS.escape(id)}"]`);
       if (!el) continue;
       const box = el.type === 'radio' ? (el.closest('fieldset') || el.parentElement?.parentElement || el) : el;
       mark(box, RED, 'Job Hunt left this for you');
@@ -900,14 +968,14 @@
   const NEXT_BTN = /^(next|continue|save (and|&) continue|next step|proceed|save and next|next page)\b/i;
 
   function buttons() {
-    return Array.from(document.querySelectorAll('button, a[href], [role="button"], input[type="button"], input[type="submit"]'))
+    return deepAll('button, a[href], [role="button"], input[type="button"], input[type="submit"]')
       .filter((b) => isShown(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true')
       .map((b) => ({ el: b, text: norm(b.innerText || b.value || b.getAttribute('aria-label') || '') }))
       .filter((b) => b.text && b.text.length < 60);
   }
 
   function formFieldCount() {
-    return Array.from(document.querySelectorAll('input, select, textarea'))
+    return deepAll('input, select, textarea')
       .filter((e) => !SKIP_TYPES.test(e.type || '') && (e.type === 'file' || isShown(e)) && !isFurniture(e)).length;
   }
 
@@ -936,6 +1004,6 @@
     return { clicked: true, text: b.text };
   }
 
-  window.JH = { version: 16, verifyResume, authValue, fillCombos, readAnswers, fillLists, readPoster, readLinkedInPeople, readJob, fill, fillAnswers, markUnanswered, clearMarks, clickApply, clickNext, hasNext, formFieldCount,
+  window.JH = { version: 17, fillPlaces, verifyResume, authValue, fillCombos, readAnswers, fillLists, readPoster, readLinkedInPeople, readJob, fill, fillAnswers, markUnanswered, clearMarks, clickApply, clickNext, hasNext, formFieldCount,
     _keyFor: keyFor, _labelOf: labelOf, _resumeInput: resumeInput };
 })();

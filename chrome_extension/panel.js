@@ -454,7 +454,7 @@ function renderOutreach() {
   const company = (j && j.company) || '';
   $('btn-li-recruiters').hidden = !company;
   $('btn-li-recruiters').textContent = `🔎 Find recruiters at ${company}`;
-  const key = `${st.cid}|${(j && j.url) || ''}|${(st.liPick && st.liPick.url) || ''}`;
+  const key = `${st.cid}|${(j && j.url) || ''}|${(st.liPick && st.liPick.url) || ''}|${(st.liPick && st.liPick.name) || ''}`;
   if (st.liKey !== key) {              // a new job / person: the template again (an edit stays while it's the same one)
     st.liKey = key;
     if (st.liPick) $('li-kind').value = st.liPick.kind;
@@ -887,6 +887,13 @@ async function autofill(opened) {
       const r = f.result;
       if (!r) continue;
       res.filled.push(...r.filled); res.needsYou.push(...r.needsYou); res.questions.push(...r.questions);
+    }
+    // search-as-you-type place boxes (Lever's "Current location"): the site's suggestion is picked
+    const places = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: (p) => (window.JH && window.JH.fillPlaces ? window.JH.fillPlaces(p) : null), args: [fillProfile()] });
+    for (const f of places) {
+      const r = f.result;
+      if (!r) continue;
+      res.needsYou.push(...r.needsYou);
     }
     if (!res.fieldsSeen && !res.resumeAttached) {
       // a job page with no form yet: click the site's Apply button once, wait for the form, fill it

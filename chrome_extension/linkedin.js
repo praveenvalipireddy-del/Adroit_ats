@@ -148,6 +148,18 @@
       .filter(visible).find((b) => re.test(labelOf(b)) && !SENDS.test(labelOf(b))) || null;
   }
 
+  async function waitForNoteBox(ms) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      const box = find(NOTE_BOX);
+      if (box) return box;
+      const add = dialogButton(/^add a (free )?note\b/i);
+      if (add) add.click();                           // opens the note box - it sends nothing
+      await pause(400);
+    }
+    return null;
+  }
+
   async function connectButton() {
     let connect = profileButton(/^(connect\b|invite .* to connect)/i);
     if (connect) return connect;
@@ -155,9 +167,13 @@
     if (!more) return null;
     more.click();                                     // opens the "More" menu - it sends nothing
     await pause(600);
-    connect = deepAll('[role="menuitem"], .artdeco-dropdown__item, .artdeco-dropdown__content [role="button"], [aria-label^="Invite"], [role="menu"] [aria-label], [role="menu"] div')
-      .filter(visible).find((el) => /^(invite .* to connect|connect)\b/i.test(labelOf(el))) || null;
-    return connect;
+    // the most specific element saying Connect: a click on it reaches the item's handler (a click on the row around
+    // it does not reach the item)
+    const cands = deepAll('[role="menuitem"], .artdeco-dropdown__item, .artdeco-dropdown__content [role="button"], [aria-label^="Invite"], ' +
+                          '[role="menu"] [aria-label], [role="menu"] div, [role="menu"] span, [role="menu"] p, .artdeco-dropdown__content span, .artdeco-dropdown__content div')
+      .filter(visible).filter((el) => /^(invite .* to connect|connect)\b/i.test(labelOf(el)) && !/^(send|disconnect|remove)/i.test(labelOf(el)));
+    cands.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length || a.querySelectorAll('*').length - b.querySelectorAll('*').length);
+    return cands[0] || null;
   }
 
   async function watchForNote() {
@@ -176,18 +192,18 @@
     if (SENDS.test(labelOf(connect))) return;        // never a Send
     connect.click();                                  // opens LinkedIn's invite dialog - it sends nothing
     step('Opened Connect…', 'todo');
-    for (let i = 0; i < 20 && !find(NOTE_BOX); i++) {
-      const add = dialogButton(/^add a (free )?note\b/i);
-      if (add) { add.click(); break; }                // opens the note box - it sends nothing
-      await pause(250);
+    // the note box inside LinkedIn's shadow layer is not seen by the page observer: look for it (clicking "Add a
+    // note" when it shows) - 6 seconds, then up to 2 minutes while the person clicks Connect / Add a note themselves
+    let box = await waitForNoteBox(6000);
+    if (!box) {
+      replaceLast('Click Connect, then "Add a note" - Job Hunt types the note as soon as the box opens.', 'todo');
+      box = await waitForNoteBox(120000);
     }
-    // the note box inside LinkedIn's shadow layer is not seen by the page observer: wait for it and type
-    const box = await waitFor(NOTE_BOX, 6000);
     if (box) {
       stop();
       if (!boxText(box)) fill(box, 'note');
     } else {
-      replaceLast('LinkedIn did not show the note box - click "Add a note" yourself, then Type it again (or Copy and paste).', 'err');
+      replaceLast('The note box did not open - click "Add a note", then Type it again (or Copy and paste).', 'err');
     }
   }
 

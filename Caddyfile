@@ -1,5 +1,7 @@
-# HTTPS in front of Job Hunt on the AWS server. Caddy gets and renews the certificate for the domain itself.
-{$DOMAIN:jobhunt.stepss.in} {
+# HTTPS in front of Job Hunt on the AWS server. Caddy gets and renews the certificates itself.
+# Both addresses are served: jobhunt.stepss.in (the domain) and 54-252-34-175.sslip.io (links already given out,
+# e.g. the Chrome Web Store listing and its privacy policy URL).
+jobhunt.stepss.in, 54-252-34-175.sslip.io {
 	encode gzip
 	reverse_proxy app:5000
 }

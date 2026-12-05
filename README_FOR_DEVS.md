@@ -137,9 +137,10 @@ default limits per plan).
 2. Payment capture: leave the account's setting as it is. The server captures an authorized payment itself before
    adding Pro, so Job Hunt doesn't need automatic capture (that setting is account-wide and would also change any
    other portal on the same Razorpay account).
-3. Razorpay dashboard → Webhooks → add a webhook **just for Job Hunt** at `https://jobhunt.stepss.in/api/billing/webhook`, events `payment.captured`,
-   `order.paid`, `payment.failed`, with a secret → put that secret in `RAZORPAY_WEBHOOK_SECRET`. The webhook makes Pro
-   start even if the person closes the tab right after paying.
+3. Razorpay dashboard → Webhooks → add a webhook **just for Job Hunt** at `https://jobhunt.stepss.in/api/billing/webhook`, events `payment.authorized`,
+   `payment.captured`, `order.paid`, `payment.failed`, with a secret → put that secret in `RAZORPAY_WEBHOOK_SECRET`. The webhook makes Pro
+   start even if the person closes the tab right after paying. `payment.authorized` matters when the account captures
+   manually: Job Hunt captures its own payment on that event (otherwise Razorpay refunds it after a few days).
 4. Use **test keys** (`rzp_test_...`) until you've tried it end to end; switch to live keys in the AWS secret.
 
 **Shared Razorpay account (another portal on the same account):** Job Hunt acts only on orders it created (stored in

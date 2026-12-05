@@ -10,7 +10,7 @@ import json
 import hashlib
 import logging
 from pathlib import Path
-from flask import Flask, render_template, render_template_string, request, jsonify, session, redirect, url_for, send_file, Response, make_response
+from flask import Flask, render_template, render_template_string, request, jsonify, session, redirect, url_for, send_file, Response, make_response, g
 from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.utils import secure_filename
 import msal
@@ -240,14 +240,22 @@ def _plan_applies(endpoint):
         return request.method == "POST"
     if endpoint == "api_job_apply_status":
         return str((request.get_json(silent=True) or {}).get("status") or "").lower() == "applied"
+    if endpoint == "api_read_requirement" and (request.get_json(silent=True) or {}).get("duplicates_only"):
+        return False                                   # only the "already applied" check - no read
     return request.method == "POST"
+
+
+def _plan_free():
+    """A metered route did no costly work for this request (nothing to AI / Apollo / a portal): don't count it."""
+    g.plan_free = True
 
 
 @app.before_request
 def _plan_gate():
     """Individual plans (plans.py): refuse a metered feature (402) when the plan has ended or its limit is used."""
     feature = plans.METERED.get(request.endpoint or "")
-    if not feature or feature not in plans.BLOCKING_FEATURES or not _plan_applies(request.endpoint):
+    if not feature or feature not in plans.BLOCKING_FEATURES or not _plan_applies(request.endpoint) \
+            or request.endpoint in plans.GATE_IN_ROUTE:
         return None
     user = _plan_user()
     if not user:
@@ -265,7 +273,8 @@ def _plan_meter(response):
     """Record one use of a metered feature after it succeeded (a failed request never uses up the plan)."""
     try:
         feature = plans.METERED.get(request.endpoint or "")
-        if not feature or not (200 <= response.status_code < 300) or not _plan_applies(request.endpoint):
+        if not feature or not (200 <= response.status_code < 300) or not _plan_applies(request.endpoint) \
+                or getattr(g, "plan_free", False):
             return response
         user = _plan_user()
         if not user:
@@ -276,8 +285,8 @@ def _plan_meter(response):
         if feature == "resume_tailor":
             if _plan_request_mode() == "analyze":             # the match check / choose-changes step: not a tailored resume yet
                 return response
-            if isinstance(body, dict) and body.get("changed") is False:
-                return response
+            if isinstance(body, dict) and (body.get("changed") is False or body.get("optimized") is False):
+                return response                                  # nothing was tailored (AI unavailable / left as it is)
         source = "extension" if request.path.startswith("/api/ext/") else "web"
         data = request.get_json(silent=True) or {}
         job = data.get("job") if isinstance(data, dict) and isinstance(data.get("job"), dict) else {}
@@ -1046,6 +1055,7 @@ def api_jobs_search():
             usage = individuals.usage(conn, user["id"])
         finally:
             conn.close()
+    scraped_ok = False
     if will_scrape:
         scrape_query = query or (roles[0].split(" / ")[0] if roles else "") or "Software Engineer"
         try:
@@ -1073,6 +1083,7 @@ def api_jobs_search():
                     sources=us_picked
                 )
                 scrape_sources = scrape_res.get("sources")
+            scraped_ok = True
             results = models.get_jobs(
                 query=query if query else None,
                 location=location if location and location.lower() != "united states" else None,
@@ -1105,7 +1116,7 @@ def api_jobs_search():
             r.pop("full_description", None)
             r["has_full_description"] = True
 
-    if indiv and will_scrape:                   # a live portal search was run: one use of the plan
+    if indiv and scraped_ok:                    # a live portal search ran (a crashed scrape isn't counted): one use of the plan
         conn = models.get_db_connection()
         try:
             plans.record(conn, user["id"], plan_feature, "web", (query or "")[:100])
@@ -1461,6 +1472,8 @@ def api_read_requirement():
         "skills": [str(x).strip() for x in (fields.get("skills") or []) if str(x).strip()][:10],
         "ai": bool(fields),
     }
+    if not fields:
+        _plan_free()                                   # no AI read happened (AI off or it failed): the regex read is free
     out["brief"] = {k: v for k, v in application_brief.brief(raw).items() if k != "model"}
     cid = _int_or_none(data.get("candidate_id"))
     out["duplicates"] = _duplicates(cid, out["title"], out["company"], out["recruiter_email"]) if cid and can_access_candidate(user, cid) else []
@@ -2826,6 +2839,8 @@ def api_super_apply_reveal():
                                         title=str(data.get("title") or "")[:200], location=str(data.get("location") or "")[:200])
         finally:
             conn.close()
+    if not res.get("matched") or res.get("already_saved"):
+        _plan_free()                                   # no Apollo credit used
     if res.get("verified") and not (job.get("recruiter_email") or "").strip():
         models.update_job_recruiter_info(job["id"], email=res["email"], name=res.get("name") or "")
         res["saved_on_job"] = True
@@ -3362,6 +3377,8 @@ def api_ext_match():
                 result = autofill.match_from_analysis(res)
         except Exception as ex:
             logger.warning(f"Extension match: AI unavailable ({resume_bot._explain_gemini_error(ex)}) - keyword check used")
+    if not result:
+        _plan_free()                                   # the free keyword check
     return jsonify(result or autofill.keyword_match(cand, job))
 
 
@@ -3377,6 +3394,7 @@ def api_ext_answers():
         return jsonify({"error": "Consultant not found"}), 404
     questions = [q for q in autofill.clean_questions(data.get("questions")) if not autofill.AUTH_QUESTION.search(q["label"])]
     if not questions:
+        _plan_free()
         return jsonify({"answers": {}, "reused": []})
     # answers this consultant already gave on an earlier form: reused, only the new questions go to the AI
     conn = models.get_db_connection()
@@ -3385,7 +3403,16 @@ def api_ext_answers():
     finally:
         conn.close()
     if not ask:
+        _plan_free()                                   # all reused - no AI, and allowed even with no AI quota left
         return jsonify({"answers": reused, "reused": sorted(reused)})
+    if individuals.is_individual(user):
+        conn = models.get_db_connection()
+        try:
+            ok, block = plans.check(conn, user["id"], "ai_answers")
+        finally:
+            conn.close()
+        if not ok:
+            return jsonify(dict(block, answers=reused, reused=sorted(reused))), 402
     _ensure_resume_text(cand)
     job = autofill.clean_job(data.get("job"))
     try:
@@ -4301,6 +4328,7 @@ def _plan_me_payload(conn, user):
     cur.execute("SELECT id, status, created_at FROM plan_requests WHERE user_id = ? ORDER BY id DESC LIMIT 1", (user["id"],))
     req = cur.fetchone()
     return {"entitlement": e, "features": plans.FEATURE_LABELS, "razorpay_ready": billing.configured(),
+            "can_buy_pro": billing.can_buy_pro(e),
             "pro": {"price_paise": s["pro_price_paise"], "period_days": s["pro_period_days"], "limits": s["limits"]["pro"]},
             "trial": {"days": s["trial_days"], "limits": s["limits"]["trial"]},
             "advanced": {"requested": dict(req) if req else None},
@@ -4398,6 +4426,9 @@ def api_billing_webhook():
     conn = models.get_db_connection()
     try:
         outcome = billing.handle_webhook(conn, event)
+    except billing.BillingError as e:
+        logger.warning("Razorpay webhook not settled, asking Razorpay to retry: %s", e)
+        return jsonify({"error": "retry later"}), 503
     finally:
         conn.close()
     return jsonify({"ok": True, "outcome": outcome})

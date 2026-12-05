@@ -58,9 +58,12 @@ METERED = {
     "api_resume_bot_optimize": "resume_tailor", "api_ext_tailor": "resume_tailor", "api_resume_editor_edit": "resume_tailor",
     "api_ext_answers": "ai_answers",
     "api_super_apply_reveal": "contact_reveal",
-    "api_jd_from_url": "jd_read", "api_jd_cloud": "jd_read", "api_read_requirement": "jd_read",
+    "api_jd_from_url": "jd_read", "api_read_requirement": "jd_read",     # not /api/jd/cloud: a free keyword check run while typing
     "api_ext_applied": "application", "api_job_apply_status": "application", "api_applications": "application",
 }
+
+# Checked inside the route (only when the costly part is needed), not by the before-request gate.
+GATE_IN_ROUTE = {"api_ext_answers"}
 
 _FMT = "%Y-%m-%dT%H:%M:%S.%f"
 

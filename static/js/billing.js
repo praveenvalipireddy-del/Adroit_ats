@@ -111,7 +111,9 @@
         const isAdv = e.plan === 'advanced' && e.status === 'active';
         const price = rupees(d.pro.price_paise);
         const payLabel = isPro ? `Renew - add ${d.pro.period_days} days` : `Pay ${price}`;
-        const payBtn = d.razorpay_ready
+        const payBtn = !d.can_buy_pro
+            ? `<div class="bp-note">Your ${esc(e.plan_label)} plan already covers everything here - no payment needed.</div>`
+            : d.razorpay_ready
             ? `<button type="button" class="btn btn-primary btn-block" id="plan-pay">${esc(payLabel)}</button>`
             : `<button type="button" class="btn btn-secondary btn-block" disabled>Online payment is coming soon</button><div class="bp-muted bp-center">Contact us to upgrade today.</div>`;
         const req = d.advanced.requested;

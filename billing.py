@@ -74,9 +74,17 @@ def _payment_by(conn, column, value):
     return dict(row) if row else None
 
 
+def can_buy_pro(entitlement):
+    """Paying would end an active plan that has no end date (Advanced, or Pro granted open-ended by an admin)."""
+    period = entitlement.get("period") or {}
+    return not (entitlement.get("status") == "active" and (entitlement.get("plan") == "advanced" or not period.get("ends_at")))
+
+
 def create_order(conn, user):
     if not configured():
         raise BillingError("Online payment is not set up yet. Please contact us to upgrade.", 503)
+    if not can_buy_pro(plans.entitlement(conn, user["id"])):
+        raise BillingError("Your current plan already covers this - no payment needed.", 409)
     s = plans.get_settings(conn)
     amount, days = int(s["pro_price_paise"]), int(s["pro_period_days"])
     receipt = f"jh_{int(user['id'])}_{int(time.time())}"
@@ -116,14 +124,17 @@ def settle(conn, order_id, payment_id, by="checkout"):
         logger.warning("Payment %s does not match order %s (by %s)", payment_id, order_id, by)
         raise BillingError("The payment does not match this order. If money was taken, contact us with your payment id.")
     if p.get("status") == "authorized":
-        p = _http("POST", f"/payments/{payment_id}/capture", {"amount": int(row["amount_paise"]), "currency": row["currency"]})
+        try:
+            p = _http("POST", f"/payments/{payment_id}/capture", {"amount": int(row["amount_paise"]), "currency": row["currency"]})
+        except BillingError:
+            p = _http("GET", f"/payments/{payment_id}")       # captured a moment ago by the other caller (verify / webhook)?
     if p.get("status") != "captured":
         if p.get("status") == "failed":
             _mark(conn, row["id"], "failed", payment_id)
         raise BillingError("The payment has not gone through yet. If money was taken, Pro starts within a few minutes.", 409)
     # claim the row: only one caller moves it from not-paid to paid, and only that caller adds the period
     cur = conn.cursor()
-    cur.execute("UPDATE payments SET status = 'paid', razorpay_payment_id = ?, paid_at = ? WHERE id = ? AND status != 'paid'",
+    cur.execute("UPDATE payments SET status = 'paid', razorpay_payment_id = ?, paid_at = ? WHERE id = ? AND status IN ('created', 'failed')",
                 (payment_id, plans.now_iso(), row["id"]))
     claimed = cur.rowcount == 1
     conn.commit()
@@ -145,6 +156,8 @@ def handle_webhook(conn, event):
             settle(conn, order_id, payment_id, by="webhook")
             return "settled"
         except BillingError as e:
+            if e.status >= 500:
+                raise                      # Razorpay API trouble: the route answers 5xx so Razorpay retries the webhook
             return f"not settled: {e}"
     if name == "payment.failed":
         row = _payment_by(conn, "razorpay_order_id", order_id)

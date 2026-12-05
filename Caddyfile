@@ -5,3 +5,10 @@ jobhunt.stepss.in, 54-252-34-175.sslip.io {
 	encode gzip
 	reverse_proxy app:5000
 }
+
+# The landing page. On these names the app shows only "/" (config.LANDING_HOSTS) and sends every other address on
+# to the portal, jobhunt.stepss.in.
+stepss.in, www.stepss.in {
+	encode gzip
+	reverse_proxy app:5000
+}

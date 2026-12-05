@@ -93,7 +93,10 @@ check([c[0] for c in calls] == [zm.MONSTER_ACTOR] and r["sources"]["Monster"]["c
 import canada_job_scrapers  # noqa: E402
 calls.clear()
 jobs = zm.scrape_ziprecruiter("Security Analyst", location="Canada", job_type="", country="Canada")
-check(calls[-1][1].get("countryName") == "canada" and "location" not in calls[-1][1], f"ziprecruiter.ca, whole Canada: {calls[-1][1]}")
+check(calls[-1][1].get("countryName") == "canada" and calls[-1][1].get("location") == "Canada",
+      f"ziprecruiter.ca, whole Canada (the actor skips a search without a location): {calls[-1][1]}")
+zm.scrape_ziprecruiter("Security Analyst", location="", job_type="")
+check(calls[-1][1].get("location") == "United States" and "countryName" not in calls[-1][1], f"whole US names the country: {calls[-1][1]}")
 check(jobs and all(j["country"] == "Canada" for j in jobs), f"saved as Canada jobs: {[j['country'] for j in jobs]}")
 canada_job_scrapers.scrape_linkedin_canada = lambda *a, **k: []
 canada_job_scrapers.scrape_indeed_canada = lambda *a, **k: []

@@ -103,8 +103,10 @@ def scrape_ziprecruiter(keyword: str, location: str = "United States", job_type:
     payload = {"searches": [keyword], "postedWithin": "week", "maxItems": ZIP_LIMIT, "maxPages": 1, "includeDetails": True}
     if market == "Canada":
         payload["countryName"] = "canada"
-    if location.strip().lower() not in _US_WIDE:
-        payload["location"] = location.strip()
+    # the actor skips a search with no location ("Location required ... skipping", 0 jobs): a whole-country search
+    # names the country, as ziprecruiter.com / .ca do themselves ("cyber security in Canada")
+    wide = location.strip().lower() in _US_WIDE
+    payload["location"] = market if wide else location.strip()
     if ZIP_TYPES.get(job_type):
         payload["jobType"] = ZIP_TYPES[job_type]
     items, err = ij._run_actor_sync(ZIP_ACTOR, payload, timeout=200)

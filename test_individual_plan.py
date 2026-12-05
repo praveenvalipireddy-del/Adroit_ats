@@ -46,6 +46,16 @@ def check(cond, msg):
     if not cond:
         failures.append(msg)
 
+def _welcome_done(*user_ids):
+    """These people have been through the welcome steps (test_signup.py covers the steps themselves)."""
+    import accounts
+    c_ = models.get_db_connection()
+    try:
+        for u_ in user_ids:
+            accounts.set_onboarded(c_, u_)
+    finally:
+        c_.close()
+
 
 def fake_us(*a, **k):
     scrapes.append(("us", k.get("sources")))
@@ -100,6 +110,7 @@ IVY, IVY_CAND = r.get_json()["user"]["id"], r.get_json()["candidate_id"]
 r = client.post("/api/admin/recruiters", json={"name": "Indra Indivtest", "email": "indra-indiv@example.invalid", "password": "Indra-pass-1",
                                                "role": "Individual", "title": "Java Developer", "country": "India"})
 INDRA = r.get_json()["user"]["id"]
+_welcome_done(IVY, INDRA)
 cand = models.get_candidate_by_id(IVY_CAND)
 check(cand and cand["assigned_user_id"] == IVY and cand["title"] == "Data Analyst" and cand["country"] == "United States",
       f"their profile is created and theirs: {cand}")

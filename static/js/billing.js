@@ -150,8 +150,8 @@
           </div>
           <div class="bp-plan${isAdv ? ' current' : ''}">
             <div class="bp-plan-title">Advanced</div>
-            <div class="bp-price"><span>A recruiter does it for you</span></div>
-            <ul><li>A Job Hunt recruiter runs your applications for you, end to end</li><li>Jobs picked and applied to on your behalf</li>
+            <div class="bp-price"><span>Your own career partner</span></div>
+            <ul><li>A Stepss career partner runs your applications for you, end to end</li><li>Jobs picked and applied to on your behalf</li>
                 <li>Resume tailored for every application</li><li>Outreach to hiring teams and regular updates</li></ul>
             ${advAction}
           </div>
@@ -219,7 +219,7 @@
 
     function openAdvancedForm() {
         const m = modal('Advanced plan - request a call back', `
-            <p class="bp-muted">A Job Hunt recruiter will call you to understand your goals and take over your applications.</p>
+            <p class="bp-muted">A Stepss career partner will call you to understand your goals and take over your applications.</p>
             <div class="form-group"><label>Phone number</label><input id="adv-phone" class="form-control" placeholder="+91 98765 43210" value="${esc(Plan.data && Plan.data.phone || '')}"></div>
             <div class="form-group"><label>Best time to call</label><input id="adv-time" class="form-control" placeholder="e.g. weekdays after 6 pm"></div>
             <div class="form-group"><label>Anything we should know? (optional)</label><textarea id="adv-msg" class="form-control" rows="3" maxlength="1000"></textarea></div>`,

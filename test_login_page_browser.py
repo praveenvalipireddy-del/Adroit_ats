@@ -54,9 +54,10 @@ try:
         page = ctx.new_page()
         page.on("pageerror", lambda e: js_errors.append(str(e)))
         page.goto(f"{BASE}/login")
-        check(page.title() == "Job Hunt - Sign in", f"tab title: {page.title()!r}")
-        check("Job Hunt" in page.inner_text(".brand") and "Adroit AI Studio" not in page.content(), "brand is Job Hunt")
-        check("Ask your admin" in page.inner_text(".card") and page.locator("a", has_text="Forgot").count() == 0, "no link to a missing reset feature")
+        check(page.title() == "Stepss - Sign in", f"tab title: {page.title()!r}")
+        check("Stepss" in page.inner_text(".brand") and "Adroit AI Studio" not in page.content(), "brand is Stepss")
+        check(page.locator("a[href='/forgot-password']").count() == 1 and page.locator("a[href='/signup']").count() >= 1,
+              "links to password reset and sign-up (both exist now)")
         page.fill("#password", "secret-123")
         page.click("#toggle-pw")
         check(page.get_attribute("#password", "type") == "text" and page.inner_text("#toggle-pw") == "Hide", "Show reveals the password")

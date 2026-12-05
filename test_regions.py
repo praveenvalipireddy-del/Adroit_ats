@@ -101,7 +101,7 @@ client.post(f"/api/admin/recruiters/{us_rec['id']}/region", json={"region": "USA
 check(client.post(f"/api/admin/recruiters/{us_rec['id']}/region", json={"region": "Mars"}).status_code == 400, "only USA / India")
 lst = client.get("/api/admin/recruiters").get_json()
 check({u["email"]: u["region"] for u in lst}.get("india-reg@example.invalid") == "India", "roster shows the team")
-r = client.post("/api/admin/recruiters", json={"name": "New Indiatest", "email": "new-in@example.invalid", "password": "New-1", "region": "India"})
+r = client.post("/api/admin/recruiters", json={"name": "New Indiatest", "email": "new-in@example.invalid", "password": "New-India-1", "region": "India"})
 conn = models.get_db_connection()
 check(r.status_code == 200 and regions.user_region(conn, uid(r.get_json()["user"])) == "India", "new recruiter created on the India team")
 vendors.import_rows(conn, us_rec["id"], [{"company": "Us Vendor Test", "email": "a@us-vendor.example"}])

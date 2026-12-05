@@ -55,6 +55,10 @@ ALLOWED = {
     # Plan & billing (plans.py, billing.py)
     "api_plan_me": {"GET"}, "api_plan_request": {"POST"}, "api_billing_order": {"POST"}, "api_billing_verify": {"POST"},
     "api_billing_webhook": {"POST"},                             # signature-checked; never depends on who is signed in
+    # Sign-up pages (a signed-in person is sent on to the app) and the welcome steps (public_routes.py)
+    "signup": {"GET", "POST"}, "check_email": {"GET"}, "resend_verification": {"POST"}, "verify_email": {"GET", "POST"},
+    "forgot_password": {"GET", "POST"}, "reset_password": {"GET", "POST"}, "auth_google": {"GET"}, "auth_google_callback": {"GET"},
+    "welcome": {"GET"}, "api_onboarding_resume": {"POST"}, "api_onboarding_profile": {"POST"},
 }
 
 # First entry is the default. The paid sources (PAID_SOURCES) are only offered to an Individual the admin turned
@@ -71,8 +75,10 @@ def is_individual(user) -> bool:
 
 
 def allowed(endpoint: str, method: str) -> bool:
-    if method in ("OPTIONS", "HEAD"):
+    if method == "OPTIONS":
         return True
+    if method == "HEAD":                 # HEAD runs the same code as GET, so it is allowed only where GET is
+        method = "GET"
     return method in ALLOWED.get(endpoint or "", set())
 
 

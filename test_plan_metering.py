@@ -38,6 +38,16 @@ def check(cond, msg):
     if not cond:
         failures.append(msg)
 
+def _welcome_done(*user_ids):
+    """These people have been through the welcome steps (test_signup.py covers the steps themselves)."""
+    import accounts
+    c_ = models.get_db_connection()
+    try:
+        for u_ in user_ids:
+            accounts.set_onboarded(c_, u_)
+    finally:
+        c_.close()
+
 
 def fake_scrape(*a, **k):
     scrapes.append(k.get("sources"))
@@ -90,6 +100,7 @@ as_user(ADMIN, "Ada", "Admin", ADMIN_EMAIL)
 r = client.post("/api/admin/recruiters", json={"name": "Mia Metertest", "email": "mia-meter@example.invalid", "password": "Mia-pass-1",
                                                "role": "Individual", "title": "Data Analyst", "country": "United States"})
 MIA, MIA_CAND = r.get_json()["user"]["id"], r.get_json()["candidate_id"]
+_welcome_done(MIA)
 conn = models.get_db_connection()
 e = plans.entitlement(conn, MIA)
 conn.close()

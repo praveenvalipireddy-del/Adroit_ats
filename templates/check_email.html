@@ -1,0 +1,32 @@
+{% extends "public_base.html" %}
+{% block title %}{{ product }} - Check your email{% endblock %}
+{% block top_links %}<a class="btn btn-quiet" href="/login">Sign in</a>{% endblock %}
+{% block body_class %}auth-page{% endblock %}
+{% block main %}
+<section class="auth narrow" aria-labelledby="t">
+    <div class="card">
+        <span class="icon-badge" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></span>
+        <h1 id="t">Check your email</h1>
+        {% if email %}
+        <p class="muted" style="margin-top:8px;">We sent a link to <strong style="color:var(--ink); overflow-wrap:anywhere;">{{ email }}</strong>. Open it to confirm your address and carry on.</p>
+        {% if sent %}<p class="alert alert-ok" role="status" style="margin-top:14px;">We sent it again.</p>{% endif %}
+        {% if wait %}<p class="alert alert-warn" role="alert" style="margin-top:14px;">We just sent one. Wait a minute before asking again (five a day at most).</p>{% endif %}
+        <form method="POST" action="/resend-verification" class="stack" style="margin-top:20px;">
+            <button type="submit" class="btn btn-secondary" id="resend" data-wait="60">Resend the email</button>
+            <a href="/signup" class="small">Use a different email</a>
+        </form>
+        {% else %}
+        <form method="POST" action="/resend-verification" class="stack" style="margin-top:8px;" novalidate>
+            <p class="muted">Enter the address you signed up with and we will send the link again.</p>
+            <div class="field"><label for="email">Email</label><input id="email" class="input" type="email" name="email" autocomplete="email" spellcheck="false" required></div>
+            <button type="submit" class="btn btn-primary">Send the email</button>
+        </form>
+        {% endif %}
+        <div class="divide small muted">
+            <p style="font-weight:600; color:var(--ink);">Not there?</p>
+            <p style="margin-top:4px;">Look in your spam or promotions folder; it can take a minute or two.{% if contact_email %} If it still does not come, write to <a href="mailto:{{ contact_email }}">{{ contact_email }}</a>.{% endif %}</p>
+        </div>
+    </div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="/static/js/public.js?v={{ asset_v.publicjs }}"></script>{% endblock %}

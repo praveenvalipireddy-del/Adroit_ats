@@ -363,6 +363,30 @@ TECH_ONLY |= {
     ('workday', 'kbr|wd5|KBR_Careers'),
     ('smartrecruiters', 'sutherland'),
 }
+# Added 2026-12-05 (round 2, Canada): each answered its free public feed with jobs from the last 14 days.
+SEED += [
+    ('ashby', 'absorblms', 'Absorb LMS'),
+    ('phenom', 'jobs.bmo.com|ca|en_ca|', 'BMO (careers site)'),
+    ('lever', 'achievers', 'Achievers'),
+    ('phenom', 'careers.aircanada.com|ca|en_ca|', 'Air Canada'),
+    ('workable', 'borrowell', 'Borrowell'),
+    ('greenhouse', 'cognite', 'Cognite'),
+    ('lever', 'eqbank', 'EQ Bank'),
+    ('lever', 'fullscript', 'Fullscript'),
+    ('ashby', 'klue', 'Klue'),
+    ('ashby', 'koho', 'Koho'),
+    ('greenhouse', 'later', 'Later'),
+    ('lever', 'magnetforensics', 'Magnet Forensics'),
+    ('workable', 'nuvei', 'Nuvei'),
+    ('phenom', 'careers.opentext.com|us|en_us|', 'OpenText'),
+    ('lever', 'policyme', 'PolicyMe'),
+    ('ashby', 'rewind', 'Rewind'),
+    ('greenhouse', 'tenstorrent', 'Tenstorrent'),
+    ('greenhouse', 'unbounce', 'Unbounce'),
+    ('ashby', 'visier', 'Visier'),
+    ('lever', 'waabi', 'Waabi'),
+]
+TECH_ONLY |= {('phenom', 'careers.aircanada.com|ca|en_ca|'), ('phenom', 'jobs.bmo.com|ca|en_ca|')}
 TECH_TITLE_RE = (r"\b(software|developers?|engineer(?:s|ing)?|devops|devsecops|sre|site reliability|cloud|data|database|dba|"
                  r"analytics|machine learning|ml|ai|artificial intelligence|cyber|security|network|infrastructure|systems?|it|"
                  r"information technology|technology|architect|programmer|qa|quality assurance|test(?:ing|er)?|automation|"

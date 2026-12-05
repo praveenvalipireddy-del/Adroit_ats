@@ -1,0 +1,143 @@
+{% extends "public_base.html" %}
+{% set cta = app_url ~ '/signup' %}
+{% set talk = ('mailto:' ~ contact_email ~ '?subject=Stepss%20Advanced%20plan') if contact_email else cta %}
+{% set brand_href = '/' %}
+{% block title %}{{ product }} - A tailored application for every job, done by AI{% endblock %}
+{% block meta %}<meta name="description" content="{{ product }} is an AI job-application assistant. For every job it rewrites your resume to fit, fills in the application form and finds the hiring team to contact. You review and submit. Free for {{ trial_days }} days.">{% endblock %}
+{% block top_links %}
+    <a class="btn btn-quiet" href="{{ app_url }}/login">Sign in</a>
+    <a class="btn btn-primary" href="{{ cta }}" style="min-height:40px;">Start free</a>
+{% endblock %}
+{% macro lim(plan, key) %}{% set v = limits[plan][key]['period'] %}{{ 'Unlimited' if v is none else v }}{% endmacro %}
+{% block main %}
+<section class="hero" aria-labelledby="hero-title">
+    <div>
+        <p class="eyebrow">Your AI job-application assistant</p>
+        <h1 id="hero-title">Stop sending the same resume to every job.</h1>
+        <p class="lead">{{ product }} does the slow part of every application for you. For each job, our AI rewrites your resume to fit it, fills in the application form and lines up the people to contact. You review, press submit, and keep your evenings for interview prep.</p>
+        <div class="cta-row">
+            <a class="btn btn-primary" href="{{ cta }}" style="min-width:210px;">Start {{ trial_days }} days free</a>
+            <a class="btn btn-secondary" href="#what">See what it does</a>
+        </div>
+        <p class="audience">No card needed &middot; For students, recent graduates and working professionals &middot; India, United States and Canada</p>
+        {% if refusal %}<p class="alert alert-info small" style="margin-top:14px; max-width:34rem;">We are in a closed beta. {{ 'Sign-up is by invitation for now.' if refusal == 'invite_only' else 'The beta is full right now.' }}{% if contact_email %} Write to <a href="mailto:{{ contact_email }}">{{ contact_email }}</a> for a place.{% endif %}</p>{% endif %}
+    </div>
+    <aside class="hero-panel card" aria-label="An example of one job in {{ product }}">
+        <div class="ex-head"><span class="tag">Example</span><span class="ex-job">Java Developer &middot; one job, start to finish</span></div>
+        <ol class="ex-flow">
+            <li><b>Match checked</b><span>Your resume against this posting's must-haves</span>
+                <ul class="ex-must">
+                    <li class="yes">Java, Spring Boot <em>in your resume</em></li>
+                    <li class="yes">REST APIs <em>in your resume</em></li>
+                    <li class="no">Kubernetes <em>not in your resume, so never added</em></li>
+                </ul></li>
+            <li><b>Resume tailored</b><span>Rewritten for this job, in your own file. You approve each change.</span></li>
+            <li><b>Application filled</b><span>Form and written answers filled in on the company's site.</span></li>
+            <li><b>Hiring team found</b><span>Recruiter contact and a short note, ready for you to send.</span></li>
+        </ol>
+    </aside>
+</section>
+
+<section class="section" aria-labelledby="why-title">
+    <h2 id="why-title">Applying well takes hours. So most people apply badly.</h2>
+    <div class="grid-2 grid-3">
+        <div class="card"><h3 class="h3">One resume cannot fit every job</h3><p class="muted">Each posting asks for different things. Rewriting your resume for every one of them is an evening's work, so the same file goes everywhere and gets filtered out.</p></div>
+        <div class="card"><h3 class="h3">Every portal asks it all again</h3><p class="muted">Name, education, work history, notice period, &ldquo;why do you want this role&rdquo;. The same typing on every company's site, for every single application.</p></div>
+        <div class="card"><h3 class="h3">Nobody sees a cold application</h3><p class="muted">The people who get calls usually reached a recruiter or a referral as well. Finding who that is, and what to write, is another hour.</p></div>
+    </div>
+    <p class="punch">{{ product }} makes the careful way the fast way: every application personalised, in minutes.</p>
+</section>
+
+<section class="section" id="what" aria-labelledby="what-title">
+    <h2 id="what-title">What {{ product }} does for every job</h2>
+    <ol class="does">
+        <li><span class="step-n" aria-hidden="true">1</span><div>
+            <h3 class="h3">Finds the openings worth your time</h3>
+            <p class="muted">Live jobs for your title from job sites and company career pages, each one checked against your resume, so you see where you have a real case before you spend any time.</p></div></li>
+        <li><span class="step-n" aria-hidden="true">2</span><div>
+            <h3 class="h3">Rewrites your resume for that job</h3>
+            <p class="muted">The AI brings forward the experience and skills this posting asks for, in your own Word file and layout. You see every change and choose what stays.</p></div></li>
+        <li><span class="step-n" aria-hidden="true">3</span><div>
+            <h3 class="h3">Fills in the application</h3>
+            <p class="muted">On the company's own site, our Chrome extension fills the form from your profile, attaches the tailored resume and writes the answers to the extra questions. You check it and press submit.</p></div></li>
+        <li><span class="step-n" aria-hidden="true">4</span><div>
+            <h3 class="h3">Gets you in front of a person</h3>
+            <p class="muted">It finds the hiring team at the company, with verified work emails, and prepares a short LinkedIn note to the recruiter or a referral ask. You press send.</p></div></li>
+        <li><span class="step-n" aria-hidden="true">5</span><div>
+            <h3 class="h3">Keeps track of everything</h3>
+            <p class="muted">Every application, the exact resume you used for it, and what is due next, in one list.</p></div></li>
+    </ol>
+    <p style="margin-top:28px;"><a class="btn btn-primary" href="{{ cta }}">Try it on your next application</a></p>
+</section>
+
+<section class="section" aria-labelledby="honest-title">
+    <h2 id="honest-title">AI that will not lie for you</h2>
+    <p class="muted" style="max-width:44rem; margin:-12px 0 24px;">A tailored resume only helps if it still holds up in the interview. These rules are checked by the system on every resume it writes.</p>
+    <div class="grid-2">
+        <div class="card"><h3 class="h3">Your dates and history stay yours</h3><p class="muted">Employment and education dates are never changed, and no extra years of experience are claimed. A rewrite that tries is thrown away.</p></div>
+        <div class="card"><h3 class="h3">No skill you do not have</h3><p class="muted">A technology that is not in your resume is not added. A missing must-have is shown to you as a gap, not papered over.</p></div>
+        <div class="card"><h3 class="h3">You see every change</h3><p class="muted">Each edit is shown before you use the resume, and you can keep or drop it.</p></div>
+        <div class="card"><h3 class="h3">Nothing goes out without you</h3><p class="muted">{{ product }} prepares the application and the message. You are the one who presses submit and send.</p></div>
+    </div>
+</section>
+
+<section class="section" aria-labelledby="who-title">
+    <h2 id="who-title">Who it is for</h2>
+    <div class="grid-2 grid-3">
+        <div class="card"><h3 class="h3">Final-year students and fresh graduates</h3><p class="muted">You have the degree, a few projects and a thousand postings to choose from. See which ones fit you, and apply to each with a resume written for it.</p></div>
+        <div class="card"><h3 class="h3">Graduates looking for a first role abroad</h3><p class="muted">Work authorization and timelines come up on every form. Keep them in your profile once and let every application carry them correctly.</p></div>
+        <div class="card"><h3 class="h3">Professionals changing jobs</h3><p class="muted">You know your work. You do not have the hours to rewrite your resume for every opening after a full day at the current one.</p></div>
+    </div>
+</section>
+
+<section class="section" id="pricing" aria-labelledby="price-title">
+    <h2 id="price-title">Two ways to use {{ product }}</h2>
+    <div class="grid-2">
+        <div class="card plan">
+            <span class="tag" style="align-self:flex-start;">Do it yourself</span>
+            <h3 style="font-size:20px;">You apply, the AI does the work</h3>
+            <p class="price">&#8377;0 <small>for {{ trial_days }} days, then &#8377;{{ pro_price }} for {{ pro_days }} days</small></p>
+            <table class="limits">
+                <thead><tr><th scope="col"></th><th scope="col">Free trial</th><th scope="col">Pro pass</th></tr></thead>
+                <tbody>
+                    <tr><th scope="row">Tailored resumes</th><td>{{ lim('trial', 'resume_tailor') }}</td><td>{{ lim('pro', 'resume_tailor') }}</td></tr>
+                    <tr><th scope="row">Match checks</th><td>{{ lim('trial', 'match_check') }}</td><td>{{ lim('pro', 'match_check') }}</td></tr>
+                    <tr><th scope="row">AI answers on forms</th><td>{{ lim('trial', 'ai_answers') }}</td><td>{{ lim('pro', 'ai_answers') }}</td></tr>
+                    <tr><th scope="row">Live job searches</th><td>{{ lim('trial', 'job_search') }}</td><td>{{ lim('pro', 'job_search') }}</td></tr>
+                    <tr><th scope="row">Hiring-team emails</th><td>{{ lim('trial', 'contact_reveal') }}</td><td>{{ lim('pro', 'contact_reveal') }}</td></tr>
+                </tbody>
+            </table>
+            <p class="small faint">One payment for a pass. No auto-renewal, no card to start.</p>
+            <a class="btn btn-primary" href="{{ cta }}" style="margin-top:auto;">Start {{ trial_days }} days free</a>
+        </div>
+        <div class="card plan plan-dark">
+            <span class="tag" style="align-self:flex-start;">We do it for you</span>
+            <h3 style="font-size:20px;">Advanced: your own career partner</h3>
+            <ul>
+                <li>A one-to-one call first, so we understand you and what you want</li>
+                <li>Your career partner shortlists, tailors and applies for you, every day</li>
+                <li>They write to recruiters and follow up on every reply</li>
+                <li>You always know where each application stands</li>
+            </ul>
+            <p class="small" style="color:#cbd5e1;">You focus on preparing for tests and interviews.</p>
+            <a class="btn btn-secondary" href="{{ talk }}" style="margin-top:auto;">{{ 'Talk to us' if contact_email else 'Sign up, then request a call' }}</a>
+        </div>
+    </div>
+</section>
+
+<section class="section" aria-labelledby="faq-title" style="max-width:760px;">
+    <h2 id="faq-title">Questions</h2>
+    <details class="faq"><summary>Does {{ product }} apply for me automatically?</summary><p>It does the work of each application: the tailored resume, the filled form, the written answers, the note to the recruiter. You review and press submit yourself, on the company's own site, so nothing goes out in your name that you have not seen. If you want someone to run all of it for you, that is the Advanced plan.</p></details>
+    <details class="faq"><summary>Will the AI make things up on my resume?</summary><p>No. It rewrites and reorders what is already in your resume for the job in front of it. Dates are never changed, skills you do not have are not added, and you see every change before you use it.</p></details>
+    <details class="faq"><summary>Is it free?</summary><p>Everything is free for your first {{ trial_days }} days, within the trial limits above. After that a Pro pass (&#8377;{{ pro_price }} for {{ pro_days }} days, one payment) keeps it going. You can always sign in and see your profile, resumes and applications.</p></details>
+    <details class="faq"><summary>Can I use it for a job I found on LinkedIn or Naukri?</summary><p>Yes. Open the job on its site and use the extension, or paste the job description, and tailor your resume and track the application the same way.</p></details>
+    <details class="faq"><summary>What do I need to start?</summary><p>Your resume, ideally as a Word file, and Google Chrome on a computer for the application autofill.</p></details>
+    <details class="faq"><summary>Is my resume safe?</summary><p>It is read by the AI services we use, only to build your profile, tailor your resume and answer application questions. We do not sell your data. The <a href="{{ app_url }}/privacy">privacy policy</a> lists who processes it.</p></details>
+</section>
+
+<section class="band" aria-labelledby="end-title">
+    <h2 id="end-title">Your next application can be your best one.</h2>
+    <p>Upload your resume, pick a job, and see it tailored in minutes.</p>
+    <a class="btn btn-primary" href="{{ cta }}">Start {{ trial_days }} days free</a>
+</section>
+{% endblock %}

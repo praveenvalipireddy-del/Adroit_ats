@@ -40,6 +40,26 @@ ALLOW_DEV_LOGIN = os.getenv("ALLOW_DEV_LOGIN", "").strip().lower() in ("1", "tru
 # startup instead of relying on the default that is visible in the source.
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 
+# --- Public product (sign-up, landing page, the product's own email) ---
+PRODUCT_NAME = os.getenv("PRODUCT_NAME", "Stepss")
+PRODUCT_TAGLINE = os.getenv("PRODUCT_TAGLINE", "Your whole job search, in one place.")
+# The portal's public address. Every emailed link and the Google sign-in return address start with it.
+APP_URL = (os.getenv("APP_URL") or ("https://jobhunt.stepss.in" if ENV == "production" else "http://localhost:5000")).rstrip("/")
+# Hosts that only show the landing page (stepss.in): everything else on them is sent to APP_URL.
+LANDING_HOSTS = tuple(h.strip().lower() for h in os.getenv("LANDING_HOSTS", "stepss.in,www.stepss.in").split(",") if h.strip())
+CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "").strip().strip('"')
+# Tests only: one http address on this machine that stands in for Google's sign-in endpoints. Ignored in production.
+GOOGLE_TEST_BASE_URL = "" if ENV == "production" else os.getenv("GOOGLE_TEST_BASE_URL", "").strip()
+
+
+def google_client():
+    """(client id, client secret) for "Continue with Google", or ("", "") when it is not set up. Read from the AWS
+    provider secret when it holds them, else from the server's .env."""
+    cid = (provider_settings.get("GOOGLE_CLIENT_ID") or os.getenv("GOOGLE_CLIENT_ID") or "").strip()
+    secret = (provider_settings.get("GOOGLE_CLIENT_SECRET") or os.getenv("GOOGLE_CLIENT_SECRET") or "").strip()
+    return (cid, secret) if cid and secret else ("", "")
+
+
 # Existing callers access these as config.GEMINI_API_KEY, config.APIFY_API_TOKEN, etc.
 # Resolve them on access so a long-running Gunicorn process can pick up a rotated key.
 def __getattr__(name):

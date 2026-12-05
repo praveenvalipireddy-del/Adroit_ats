@@ -61,6 +61,9 @@ import career_boards
 import apollo_api
 import hiring_contacts
 import roles_catalog
+import accounts
+import ratelimit
+import public_routes
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -83,11 +86,22 @@ app = Flask(__name__)
 app.json = _JSONProvider(app)
 app.secret_key = config.SECRET_KEY
 app.permanent_session_lifetime = timedelta(days=30)   # "Keep me signed in" on the login page
-if config.USING_DEFAULT_SECRET_KEY and config.ENV == "production":
-    logger.warning("SECURITY: SECRET_KEY is not set, so sessions are signed with the publicly known default key. "
-                   "Set SECRET_KEY to a long random value in the server environment.")
-if config.ALLOW_DEV_LOGIN and config.ENV == "production":
-    logger.warning("SECURITY: ALLOW_DEV_LOGIN is enabled in production - /dev-login logs in as admin without a password.")
+IS_PRODUCTION = config.ENV == "production"
+if config.USING_DEFAULT_SECRET_KEY and IS_PRODUCTION:
+    # Sessions (and the extension's keys, and the email links) are signed with this key. The fallback is printed in
+    # the source, so with it anyone could sign themselves in as the admin: production does not start without a real one.
+    raise RuntimeError("SECRET_KEY is not set. Put a long random value in the server's .env (SECRET_KEY=...) and start again.")
+if config.ALLOW_DEV_LOGIN and IS_PRODUCTION:
+    logger.warning("SECURITY: ALLOW_DEV_LOGIN is set but ignored in production - /dev-login stays off.")
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=IS_PRODUCTION,              # https only on the server; plain http keeps working locally
+    MAX_CONTENT_LENGTH=25 * 1024 * 1024,              # no request body over 25 MB (resumes have their own 5 MB cap)
+)
+RESUME_MAX_BYTES = 5 * 1024 * 1024
+RESUME_EXTENSIONS = (".docx", ".pdf", ".doc", ".txt")
+PASSWORD_MIN_LENGTH = 8
 
 # Ensure required directories exist
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -110,7 +124,49 @@ def _database_unavailable(ex):
 
 
 def current_user():
+    """The signed-in person, or None. A request another website made the browser send (see _session_guard) never
+    counts as signed in."""
+    if getattr(g, "cross_origin", False):
+        return None
     return session.get("user")
+
+
+def client_ip():
+    return ratelimit.client_ip(request, IS_PRODUCTION)
+
+
+def sign_in(user, remember=True):
+    """Start a session for this users row (id, name, email, role, avatar_url, created_at)."""
+    session.clear()
+    session["user"] = {k: user.get(k) for k in ("id", "name", "email", "role", "avatar_url", "created_at")}
+    session["av"] = accounts.auth_version(user["id"])
+    session.permanent = bool(remember)
+
+
+@app.before_request
+def _session_guard():
+    """Runs first on every request.
+    1. A form or script on ANOTHER website can make the browser send our cookie along (CSRF). Browsers say where
+       such a request came from (Origin); when it is not this site, the cookie is ignored for that request. The
+       extension is not affected: it signs its requests with its own key, never the cookie.
+    2. The cookie only says who signed in. Role, name and whether the account still exists come from the database
+       on each request, so a deleted account, a changed role or a changed password takes effect at once."""
+    if request.endpoint == "static":
+        return None
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = (request.headers.get("Origin") or "").strip()
+        if origin and urllib.parse.urlsplit(origin).netloc.lower() != (request.host or "").lower():
+            g.cross_origin = True
+    cookie_user = session.get("user")
+    if not cookie_user:
+        return None
+    row = accounts.session_user(cookie_user.get("id"))
+    if not row or int(row.pop("auth_version") or 0) != int(session.get("av") or 0):
+        session.clear()
+        return None
+    if row != {k: cookie_user.get(k) for k in row}:
+        session["user"] = {**cookie_user, **row}
+    return None
 
 
 def _int_or_none(value):
@@ -219,6 +275,68 @@ def _individual_plan_scope():
     return None
 
 
+def _request_job_ids():
+    """Every job id this request names: /api/jobs/<id>/..., ?job_id=, and job_id / job_ids in the JSON or form body."""
+    ids = []
+    body = request.get_json(silent=True) if request.is_json else None
+    sources = [request.view_args or {}, request.args, request.form, body if isinstance(body, dict) else {}]
+    for src in sources:
+        ids.append(src.get("job_id"))
+    if isinstance(body, dict) and isinstance(body.get("job_ids"), list):
+        ids.extend(body["job_ids"][:200])
+    return {n for n in (_int_or_none(v) for v in ids if not isinstance(v, (dict, list))) if n}
+
+
+@app.before_request
+def _individual_job_scope():
+    """An Individual may only name jobs they can see (models.job_visible_to_individual): the shared public postings
+    and their own private rows. The recruiting team's requirements and other people's tracked jobs answer 404."""
+    if request.method == "OPTIONS" or not request.endpoint or request.endpoint == "static":
+        return None
+    user = current_user()
+    if not user and request.path.startswith("/api/ext/"):
+        user = _ext_user()
+    if not individuals.is_individual(user):
+        return None
+    for jid in _request_job_ids():
+        job = models.get_job_by_id(jid)
+        if job and not models.job_visible_to_individual(job, user["id"]):
+            return jsonify({"error": "Job not found"}), 404
+    return None
+
+
+def _private_job_owner(user=None, cand=None):
+    """Whose private row a job added by hand is: the Individual's own id; None for the recruiting team (shared)."""
+    if user is None and cand and cand.get("assigned_user_id"):
+        user = models.get_user_by_id(cand["assigned_user_id"])
+    return user["id"] if individuals.is_individual(user) else None
+
+
+@app.after_request
+def _individual_hide_staff_names(response):
+    """Saved hiring contacts say which of our recruiters found them - not something an Individual is shown."""
+    try:
+        if request.endpoint in ("api_job_page", "api_super_apply_search", "api_super_apply_reveal", "api_super_apply_check") \
+                and response.is_json and individuals.is_individual(current_user()):
+            me = (current_user().get("name") or "")
+
+            def scrub(node):
+                if isinstance(node, dict):
+                    if node.get("revealed_by_name") and node["revealed_by_name"] != me:
+                        node["revealed_by_name"] = ""
+                    for v in node.values():
+                        scrub(v)
+                elif isinstance(node, list):
+                    for v in node:
+                        scrub(v)
+            body = response.get_json(silent=True)
+            scrub(body)
+            response.set_data(json.dumps(body, default=_JSONProvider.default))
+    except Exception:
+        logger.exception("Could not hide staff names")
+    return response
+
+
 def _plan_user():
     """The signed-in Individual for plan metering (website session or the extension's key), or None."""
     user = current_user()
@@ -309,9 +427,17 @@ def _individual_profile_id(user):
 
 @app.after_request
 def add_cors_headers(response):
-    response.headers["Access-Control-Allow-Origin"] = "*"
-    response.headers["Access-Control-Allow-Headers"] = "Content-Type,Authorization"
-    response.headers["Access-Control-Allow-Methods"] = "GET,PUT,POST,DELETE,OPTIONS"
+    """Only the extension's own routes may be called from another origin (it signs each call with its key, never the
+    cookie). Every other route is this website's alone."""
+    if request.path.startswith("/api/ext/"):
+        response.headers["Access-Control-Allow-Origin"] = "*"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type,Authorization"
+        response.headers["Access-Control-Allow-Methods"] = "GET,PUT,POST,DELETE,OPTIONS"
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if IS_PRODUCTION:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     return response
 
 # --- Static Asset Routing ---
@@ -326,7 +452,9 @@ def _asset_version(rel_path):
         return "0"
 
 
-ASSET_VERSIONS = {"css": _asset_version("css/style.css"), "billing": _asset_version("js/billing.js")}
+ASSET_VERSIONS = {"css": _asset_version("css/style.css"), "billing": _asset_version("js/billing.js"),
+                  "public": _asset_version("css/public.css"), "publicjs": _asset_version("js/public.js"),
+                  "welcome": _asset_version("js/welcome.js")}
 
 
 @app.context_processor
@@ -346,9 +474,9 @@ def _static_cache_headers(resp):
 
 # --- Authentication ---
 
-@app.route("/")
-def home():
-    return redirect(url_for("dashboard"))
+# Landing page, sign-up, email confirmation, password reset, Google sign-in and the welcome steps (public_routes.py)
+public_routes.register(app, sign_in=sign_in, current_user=current_user, client_ip=client_ip,
+                       store_resume=lambda cid, f: store_resume(cid, f))
 
 PRIVACY_UPDATED = "4 December 2026"
 
@@ -359,61 +487,75 @@ def privacy():
     return render_template("privacy.html", updated=PRIVACY_UPDATED)
 
 
+def _login_page(error=None, status=200, notice=None):
+    return render_template("login.html", error=error, notice=notice, has_azure=config.HAS_AZURE_AUTH,
+                           allow_dev_login=config.ALLOW_DEV_LOGIN and not IS_PRODUCTION, env=config.ENV,
+                           **public_routes.page_context()), status
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if current_user():
         return redirect(url_for("dashboard"))
+    if request.method == "GET":
+        return _login_page(notice=public_routes.NOTICES.get(request.args.get("notice") or ""))
 
-    error_msg = None
-    if request.method == "POST":
-        email = request.form.get("email") or (request.get_json(silent=True) or {}).get("email", "")
-        password = request.form.get("password") or (request.get_json(silent=True) or {}).get("password", "")
-        email = email.strip()
+    body = request.get_json(silent=True) or {}
+    email = accounts.normalize_email(request.form.get("email") or body.get("email", ""))
+    password = request.form.get("password") or body.get("password", "")
 
-        user = models.authenticate_user(email, password)
-        if user and individuals.is_individual(user):
-            conn = models.get_db_connection()
-            try:
-                if individuals.is_disabled(conn, user["id"]):
-                    user, error_msg = None, "This account is disabled. Contact your administrator."
-            finally:
-                conn.close()
-            if error_msg:
-                if request.is_json:
-                    return jsonify({"error": error_msg}), 401
-                return render_template("login.html", error=error_msg, has_azure=config.HAS_AZURE_AUTH,
-                                       allow_dev_login=config.ALLOW_DEV_LOGIN, env=config.ENV)
-        if user:
-            session["user"] = user
-            # "Keep me signed in": the login survives closing the browser (30 days); otherwise it ends with the browser.
-            session.permanent = bool(request.form.get("remember") or (request.get_json(silent=True) or {}).get("remember"))
-            models.log_activity(user["id"], user["name"], "User Logged In", "Auth", user["id"], f"User {user['name']} signed in")
+    def refuse(message, status=401):
+        if request.is_json:
+            return jsonify({"error": message}), status
+        return _login_page(message, 429 if status == 429 else 200)      # the form is shown again with the reason
+
+    # Guessing passwords: at most 8 tries per address and 30 per caller in 10 minutes.
+    ip = client_ip()
+    if not ratelimit.allow(f"login-ip:{ip}", 30, 600) or not ratelimit.allow(f"login:{ip}:{email}", 8, 600):
+        return refuse("Too many sign-in tries. Wait a few minutes and try again.", 429)
+
+    user = models.authenticate_user(email, password)
+    if not user:
+        return refuse("Invalid email or password. Please verify credentials.")
+    if individuals.is_individual(user):
+        conn = models.get_db_connection()
+        try:
+            disabled = individuals.is_disabled(conn, user["id"])
+            unverified = not (accounts.find_user(conn, email) or {}).get("email_verified")
+        finally:
+            conn.close()
+        if disabled:
+            return refuse("This account is disabled. Contact us if you think this is a mistake.")
+        if unverified:                    # the password is right but the address was never confirmed: send the link again
+            public_routes.send_verification_to(user["id"], user["email"])
+            session["pending_email"] = user["email"]
             if request.is_json:
-                return jsonify({"success": True, "redirect": url_for("dashboard")})
-            return redirect(url_for("dashboard"))
-        else:
-            error_msg = "Invalid email or password. Please verify credentials."
-            if request.is_json:
-                return jsonify({"error": error_msg}), 401
-
-    return render_template("login.html", error=error_msg, has_azure=config.HAS_AZURE_AUTH, allow_dev_login=config.ALLOW_DEV_LOGIN, env=config.ENV)
+                return jsonify({"error": "Confirm your email first. We sent you the link again.", "redirect": url_for("check_email")}), 403
+            return redirect(url_for("check_email"))
+    ratelimit.forget(f"login:{ip}:{email}")
+    # "Keep me signed in": the login survives closing the browser (30 days); otherwise it ends with the browser.
+    sign_in(user, remember=bool(request.form.get("remember") or body.get("remember")))
+    models.log_activity(user["id"], user["name"], "User Logged In", "Auth", user["id"], f"User {user['name']} signed in")
+    if request.is_json:
+        return jsonify({"success": True, "redirect": url_for("dashboard")})
+    return redirect(url_for("dashboard"))
 
 @app.route("/dev-login", methods=["GET", "POST"])
 def dev_login():
     # This route logs in as the admin WITHOUT checking any password (it falls back to
     # get_or_create_user, which returns the existing admin account as-is), so it is
     # disabled unless ALLOW_DEV_LOGIN=1 is set on the server.
-    if not config.ALLOW_DEV_LOGIN:
+    if not config.ALLOW_DEV_LOGIN or IS_PRODUCTION:
         return make_response("Not found", 404)
-    user = models.authenticate_user("praveen@adroit-ai.com", "Admin@2026")
+    user = models.authenticate_user("praveen@adroit-ai.com", models.DEFAULT_ADMIN_PASSWORD)
     if not user:
         user = models.get_or_create_user(
             name="Praveen Valipireddy",
             email="praveen@adroit-ai.com",
             role="Admin",
-            password="Admin@2026"
+            password=models.DEFAULT_ADMIN_PASSWORD
         )
-    session["user"] = user
+    sign_in(user)
     models.log_activity(
         user["id"], 
         user["name"], 
@@ -439,6 +581,14 @@ def dashboard():
     user = current_user()
     if not user:
         return redirect(url_for("login"))
+    if individuals.is_individual(user):
+        conn = models.get_db_connection()
+        try:
+            onboarded = accounts.is_onboarded(conn, user["id"])
+        finally:
+            conn.close()
+        if not onboarded:
+            return redirect(url_for("welcome"))
 
     is_admin = ("Admin" in user.get("role", ""))
     selected_recruiter_id = request.args.get("recruiter_id", type=int) if is_admin else user["id"]
@@ -479,6 +629,7 @@ def dashboard():
             can_switch_team=can_switch_team,
             switch_teams=[r for r in regions.REGIONS if "Admin" in (user.get("role") or "") or r in regions.team_set(my_team)],
             is_individual=is_individual,
+            product=config.PRODUCT_NAME,
             my_profile_id=(candidates[0]["id"] if is_individual and candidates else None),
             individual_usage=individual_usage,
             individual_sources=individuals.all_sources(bool(individual_usage and individual_usage.get("paid"))),
@@ -698,41 +849,43 @@ def api_consultant_upload_resume(candidate_id):
     if not can_access_candidate(user, candidate_id):
         return jsonify({"error": "Consultant not found"}), 404
 
-    if "resume_file" not in request.files:
-        return jsonify({"error": "No file uploaded"}), 400
+    stored, problem = store_resume(candidate_id, request.files.get("resume_file"))
+    if problem:
+        return jsonify({"error": problem[0]}), problem[1]
+    return jsonify({
+        "success": True,
+        "filename": stored["filename"],
+        "text_preview": stored["text"][:300] + "..." if stored["text"] else ""
+    })
 
-    file = request.files["resume_file"]
+
+def store_resume(candidate_id, file):
+    """Save an uploaded resume for this profile (the caller has checked the profile is theirs).
+    Returns ({"filename", "text"}, None) or (None, (message, http status))."""
+    if file is None:
+        return None, ("No file uploaded", 400)
     if not file.filename:
-        return jsonify({"error": "No selected file"}), 400
-
+        return None, ("No selected file", 400)
     filename = secure_filename(file.filename)
+    if not filename.lower().endswith(RESUME_EXTENSIONS):
+        return None, ("Upload a Word (.docx), PDF or text file.", 400)
+    resume_raw = file.read(RESUME_MAX_BYTES + 1)
+    if len(resume_raw) > RESUME_MAX_BYTES:
+        return None, ("That file is over 5 MB. Upload a smaller resume.", 413)
+    if not resume_raw:
+        return None, ("That file is empty.", 400)
     dest_path = os.path.join(RESUMES_DIR, f"{candidate_id}_{filename}")
-    file.save(dest_path)
-
-    # Extract text
+    with open(dest_path, "wb") as out_f:
+        out_f.write(resume_raw)
     resume_text = ""
     try:
-        with open(dest_path, "rb") as rf:
-            resume_raw = rf.read()
         resume_text = resume_bot.extract_text_from_file_bytes(resume_raw, filename)
         # Keep the original file itself in the database so the optimizer can edit it in place.
         models.save_resume_file(candidate_id, filename, resume_raw)
     except Exception as e:
         logger.error(f"Error extracting text from uploaded resume: {e}")
-
-    models.update_candidate(
-        candidate_id,
-        resume_filename=filename,
-        resume_path=dest_path,
-        resume_text=resume_text
-    )
-
-    return jsonify({
-        "success": True, 
-        "filename": filename, 
-        "path": dest_path,
-        "text_preview": resume_text[:300] + "..." if resume_text else ""
-    })
+    models.update_candidate(candidate_id, resume_filename=filename, resume_path=dest_path, resume_text=resume_text)
+    return {"filename": filename, "text": resume_text or ""}, None
 
 # --- Consultant Gmail OAuth Management ---
 
@@ -1021,7 +1174,8 @@ def api_jobs_search():
         include_unstated=include_unstated,
         type_filter=type_filter,
         max_age_hours=max_age_hours,
-        roles=roles
+        roles=roles,
+        individual_user_id=user["id"] if indiv else None
     )
 
     # If 0 results or live_scrape requested, trigger a live scrape of the selected market. This no
@@ -1038,6 +1192,11 @@ def api_jobs_search():
     if indiv:
         paid = source in individuals.PAID_SOURCES     # only offered when the admin turned paid portals on for them
     no_scrape = (bool(data.get("no_scrape")) and paid) or company_sites     # company sites: read by the career-board sync, never a portal scrape
+    if indiv and data.get("no_scrape"):
+        # An Individual's live searches are counted against their plan, so only a click on Search / Find new jobs
+        # starts one. Opening the Jobs tab or changing a filter (the page sends no_scrape) never does - a new
+        # account used to lose 2 of its searches before the person had done anything.
+        no_scrape = True
     will_scrape = (len(results) == 0 and not no_scrape) or (live_scrape and not company_sites and not (indiv and no_scrape))
     limit_reached, usage, plan_block = False, None, None
     plan_feature = "paid_search" if paid else "job_search"
@@ -1096,7 +1255,8 @@ def api_jobs_search():
                 include_unstated=include_unstated,
                 type_filter=type_filter,
                 max_age_hours=max_age_hours,
-                roles=roles
+                roles=roles,
+                individual_user_id=user["id"] if indiv else None
             )
             if not results and scrape_res.get("jobs"):
                 # never show another portal's jobs as if they came from the one that was picked
@@ -1395,6 +1555,8 @@ def api_parse_jd():
     if request.method == "OPTIONS":
         return jsonify({}), 200
 
+    if not current_user():
+        return jsonify({"error": "Login required"}), 401
     data = request.json or {}
     text = data.get("raw_jd_text", "").strip()
     if not text:
@@ -2135,8 +2297,9 @@ def api_job_apply_status(job_id):
     cid = _int_or_none((request.get_json(silent=True) or {}).get("candidate_id"))
     conn = models.get_db_connection()
     try:
-        conn.cursor().execute("UPDATE jobs SET apply_status = ? WHERE id = ?", (status, job_id))
-        conn.commit()
+        if not individuals.is_individual(user) or job.get("owner_user_id"):
+            conn.cursor().execute("UPDATE jobs SET apply_status = ? WHERE id = ?", (status, job_id))
+            conn.commit()                     # (an Individual's own mark is on their application, not the shared posting)
         # Tracker: the row's Target Candidate applied this way (one consultant per job).
         if status and cid and can_access_candidate(user, cid):
             application_tracker.upsert(conn, job_id, cid, user["id"], stage="Applied", apply_method=status)
@@ -2193,7 +2356,8 @@ def api_applications():
             return jsonify({"error": "The job link must start with http:// or https://"}), 400
         job = models.save_or_update_scraped_job({"title": title, "company": company, "url": url, "source": str(data.get("source") or "Manual Entry")[:60],
                                                  "location": str(data.get("location") or "")[:120], "description": f"Tracked application: {title} at {company}",
-                                                 "recruiter_email": str(data.get("recruiter_email") or "").strip()[:200]})
+                                                 "recruiter_email": str(data.get("recruiter_email") or "").strip()[:200]},
+                                                owner_user_id=_private_job_owner(user))
         job_id = job["id"] if isinstance(job, dict) else job
         status = str(data.get("status") or "Applied")
         if status not in application_tracker.STATUSES:
@@ -2740,7 +2904,8 @@ def api_job_role_counts():
     max_age = _int_or_none(data.get("posted_within_hours"))
     jobs = models.get_jobs(location=location if location and location.lower() != "united states" else None,
                            source=source if source != "All" else None, is_24h_only=True, country=country,
-                           type_filter=job_types.canonical(data.get("type_filter")), max_age_hours=max(1, min(max_age, 24 * 31)) if max_age else None)
+                           type_filter=job_types.canonical(data.get("type_filter")), max_age_hours=max(1, min(max_age, 24 * 31)) if max_age else None,
+                           individual_user_id=user["id"] if individuals.is_individual(user) else None)
     return jsonify(roles_catalog.counts(jobs))
 
 
@@ -2841,7 +3006,8 @@ def api_super_apply_reveal():
             conn.close()
     if not res.get("matched") or res.get("already_saved"):
         _plan_free()                                   # no Apollo credit used
-    if res.get("verified") and not (job.get("recruiter_email") or "").strip():
+    if res.get("verified") and not (job.get("recruiter_email") or "").strip() \
+            and (not individuals.is_individual(user) or job.get("owner_user_id")):
         models.update_job_recruiter_info(job["id"], email=res["email"], name=res.get("name") or "")
         res["saved_on_job"] = True
     return jsonify(res)
@@ -2862,10 +3028,12 @@ def api_job_page(job_id):
     try:
         out["contacts"] = hiring_contacts.for_company(conn, job.get("company") or "")
         cur = conn.cursor()
-        cur.execute("SELECT id, title, location, source, scraped_at FROM jobs WHERE LOWER(company) = LOWER(?) AND id <> ? "
+        cur.execute("SELECT id, title, location, source, scraped_at, owner_user_id FROM jobs WHERE LOWER(company) = LOWER(?) AND id <> ? "
                     "ORDER BY id DESC LIMIT 20", (job.get("company") or "", job_id))
         out["company_jobs"] = [{"id": r["id"], "title": r["title"], "location": r["location"], "source": r["source"],
-                                "scraped_at": str(r["scraped_at"] or "")[:19]} for r in cur.fetchall()] if (job.get("company") or "").strip() else []
+                                "scraped_at": str(r["scraped_at"] or "")[:19]} for r in cur.fetchall()
+                               if (models.job_visible_to_individual(dict(r), user["id"]) if individuals.is_individual(user)
+                                   else not r["owner_user_id"])] if (job.get("company") or "").strip() else []
         cid = _int_or_none(request.args.get("candidate_id"))
         if cid and can_access_candidate(user, cid):
             cand = models.get_candidate_by_id(cid)
@@ -3452,10 +3620,23 @@ def _ext_job_id(data, cand, job):
 
 
 def _ext_save_job(cand, job):
+    # An Individual's page is first matched to the shared posting it is (same link); only a job nobody has is
+    # saved, as their own private row.
+    owner = _private_job_owner(cand=cand)
+    if owner and job["url"]:
+        conn = models.get_db_connection()
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT id FROM jobs WHERE url = ? AND owner_user_id IS NULL ORDER BY id LIMIT 1", (job["url"],))
+            shared = cur.fetchone()
+        finally:
+            conn.close()
+        if shared and models.job_visible_to_individual(models.get_job_by_id(shared[0]), owner):
+            return shared[0]
     jid = models.save_or_update_scraped_job({
         "title": job["title"] or "(untitled job)", "company": job["company"] or "(company not shown)", "location": job["location"],
         "url": job["url"], "source": autofill.source_for(job["url"]), "description": job["description"][:1500],
-        "country": (cand or {}).get("country") or "United States"})
+        "country": (cand or {}).get("country") or "United States"}, owner_user_id=owner)
     jid = jid["id"] if isinstance(jid, dict) else jid
     if job["description"]:
         conn = models.get_db_connection()
@@ -3487,14 +3668,22 @@ def api_ext_job_status():
         linked = _int_or_none(data.get("job_id"))
         if linked and models.get_job_by_id(linked):
             jrow = {"id": linked}
-        elif job["url"]:
-            cur.execute("SELECT id FROM jobs WHERE url = ?", (job["url"],))
-            jrow = cur.fetchone()
         else:
             jrow = None
-        if not jrow and job["title"] and job["company"]:
-            cur.execute("SELECT id FROM jobs WHERE title = ? AND company = ?", (job["title"], job["company"]))
+        # the page's own job: found by its link, else title + company - only among rows this person may see
+        # (the shared postings, or an Individual's own private rows)
+        mine = _private_job_owner(user)
+        seen = "(owner_user_id IS NULL OR owner_user_id = ?)" if mine else "owner_user_id IS NULL"
+        seen_args = (mine,) if mine else ()
+        if not jrow and job["url"]:
+            cur.execute(f"SELECT id FROM jobs WHERE url = ? AND {seen} ORDER BY owner_user_id IS NULL, id LIMIT 1", (job["url"],) + seen_args)
             jrow = cur.fetchone()
+        if not jrow and job["title"] and job["company"]:
+            cur.execute(f"SELECT id FROM jobs WHERE title = ? AND company = ? AND {seen} ORDER BY owner_user_id IS NULL, id LIMIT 1",
+                        (job["title"], job["company"]) + seen_args)
+            jrow = cur.fetchone()
+        if jrow and mine and not models.job_visible_to_individual(models.get_job_by_id(jrow["id"]), mine):
+            jrow = None
         if jrow:
             v = resume_versions.latest_for_job(cand["id"], jrow["id"])
             if v and v.get("data"):
@@ -4198,6 +4387,8 @@ def api_admin_recruiters():
 
         if not name or not email or not password:
             return jsonify({"error": "Name, email, and password are required."}), 400
+        if len(password) < PASSWORD_MIN_LENGTH:
+            return jsonify({"error": f"Password must be at least {PASSWORD_MIN_LENGTH} characters."}), 400
         if role not in ("Recruiter", "Admin", individuals.ROLE):
             return jsonify({"error": "Account type must be Recruiter, Admin or Individual."}), 400
         if role == individuals.ROLE:
@@ -4259,6 +4450,7 @@ def _create_individual(admin, name, email, password, data):
     conn = models.get_db_connection()
     try:
         plans.ensure_started(conn, uid)                 # the free trial starts now
+        accounts.set_onboarded(conn, uid, False)        # they check and complete their profile in the welcome steps
         if limit != "plan":
             individuals.set_daily_limit(conn, uid, limit)
         limit = individuals.daily_limit(conn, uid)
@@ -4731,10 +4923,11 @@ def api_admin_reset_password(recruiter_id):
 
     data = request.json or {}
     new_password = data.get("new_password", "").strip()
-    if not new_password or len(new_password) < 4:
-        return jsonify({"error": "New password must be at least 4 characters."}), 400
+    if len(new_password) < PASSWORD_MIN_LENGTH:
+        return jsonify({"error": f"New password must be at least {PASSWORD_MIN_LENGTH} characters."}), 400
 
     models.update_user_password(recruiter_id, new_password)
+    accounts.end_sessions(recruiter_id)               # everyone signed in as this person is signed out
     return jsonify({"success": True, "message": "Password updated successfully."})
 
 @app.route("/api/admin/candidates/<int:candidate_id>/reassign", methods=["POST", "OPTIONS"])

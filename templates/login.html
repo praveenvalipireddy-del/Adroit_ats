@@ -1,95 +1,38 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Job Hunt - Sign in</title>
-    <style>
-        * { box-sizing: border-box; }
-        body { margin: 0; font-family: "Segoe UI", Inter, -apple-system, Arial, sans-serif; background: #f8fafc; color: #0f172a; }
-        .wrap { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px 16px; }
-        .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; }
-        .logo { width: 44px; height: 44px; border-radius: 12px; background: #2563eb; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 22px; }
-        .brand-name { font-weight: 800; font-size: 22px; }
-        .card { width: 100%; max-width: 420px; background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 34px 32px 28px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06); }
-        h1 { font-size: 22px; font-weight: 800; margin: 0; }
-        .sub { font-size: 14px; color: #64748b; margin: 4px 0 22px; }
-        label { display: block; font-size: 13px; font-weight: 600; color: #334155; margin-bottom: 6px; }
-        .input { width: 100%; height: 46px; border: 1px solid #cbd5e1; border-radius: 10px; padding: 0 14px; font-size: 15px; font-family: inherit; color: #0f172a; background: #fff; outline: none; }
-        .input:focus { border-color: #2563eb; box-shadow: 0 0 0 3px #dbeafe; }
-        .field { margin-bottom: 16px; }
-        .pw { position: relative; }
-        .pw .input { padding-right: 64px; }
-        .show { position: absolute; right: 8px; top: 8px; height: 30px; padding: 0 8px; border: none; background: none; color: #64748b; font-size: 13px; font-weight: 600; cursor: pointer; }
-        .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; color: #475569; margin: 4px 0 20px; flex-wrap: wrap; }
-        .row label { display: flex; align-items: center; gap: 6px; font-weight: 500; margin: 0; cursor: pointer; }
-        .hint { color: #64748b; }
-        .btn { width: 100%; height: 48px; border: none; border-radius: 10px; background: #0f172a; color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; font-family: inherit; }
-        .btn:hover { background: #1e293b; }
-        .alt { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 44px; margin-top: 10px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; color: #334155; font-size: 14px; font-weight: 600; text-decoration: none; }
-        .divider { display: flex; align-items: center; gap: 10px; margin: 18px 0 8px; font-size: 12px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; }
-        .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: #e2e8f0; }
-        .error { display: flex; gap: 8px; align-items: flex-start; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 10px 12px; border-radius: 10px; font-size: 14px; margin-bottom: 18px; }
-        .foot { font-size: 13px; color: #94a3b8; margin-top: 22px; text-align: center; }
-    </style>
-</head>
-<body>
-    <div class="wrap">
-        <div class="brand"><div class="logo">J</div><div class="brand-name">Job Hunt</div></div>
-        <div class="card">
-            <h1>Sign in</h1>
-            <div class="sub">Recruiter workspace</div>
-
-            {% if error %}
-            <div class="error" role="alert">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex:none; margin-top:2px;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-                <span>{{ error }}</span>
-            </div>
-            {% endif %}
-
-            <form method="POST" action="/login">
+{% extends "public_base.html" %}
+{% block title %}{{ product }} - Sign in{% endblock %}
+{% block top_links %}<a class="btn btn-quiet" href="/signup">Create account</a>{% endblock %}
+{% block body_class %}auth-page{% endblock %}
+{% block main %}
+<section class="auth narrow" aria-labelledby="t">
+    <div class="card">
+        <h1 id="t">Sign in</h1>
+        <p class="lead">Welcome back.</p>
+        <div class="stack">
+            {% if notice %}<p class="alert alert-info" role="status">{{ notice }}</p>{% endif %}
+            {% if error %}<p class="alert alert-bad error" role="alert">{{ error }}</p>{% endif %}
+            {% if google_enabled %}{% include "_google_button.html" %}<div class="or">or</div>{% endif %}
+            <form method="POST" action="/login" class="stack" novalidate>
                 <div class="field">
-                    <label for="email">Work email</label>
-                    <input id="email" type="email" name="email" class="input" placeholder="name@adroit-ai.com" autocomplete="username" required autofocus>
+                    <label for="email">Email</label>
+                    <input id="email" class="input" type="email" name="email" autocomplete="username" spellcheck="false" required autofocus>
                 </div>
                 <div class="field">
                     <label for="password">Password</label>
                     <div class="pw">
-                        <input id="password" type="password" name="password" class="input" autocomplete="current-password" required>
-                        <button type="button" class="show" id="toggle-pw" aria-label="Show password">Show</button>
+                        <input id="password" class="input" type="password" name="password" autocomplete="current-password" required>
+                        <button type="button" class="pw-toggle" id="toggle-pw" data-pw="password" aria-label="Show password">Show</button>
                     </div>
                 </div>
-                <div class="row">
-                    <label><input type="checkbox" name="remember" value="1" checked> Keep me signed in</label>
-                    <span class="hint">Forgot password? Ask your admin.</span>
+                <div class="row-between">
+                    <label class="check"><input type="checkbox" name="remember" value="1" checked> Keep me signed in</label>
+                    <a href="/forgot-password">Forgot password?</a>
                 </div>
-                <button type="submit" class="btn">Sign in</button>
+                <button type="submit" class="btn btn-primary btn-block">Sign in</button>
             </form>
-
-            {% if allow_dev_login or has_azure %}
-            <div class="divider">or</div>
-            {% endif %}
-            {% if allow_dev_login %}
-            <!-- 1-Click Dev Test Login (only shown when ALLOW_DEV_LOGIN=1 is set on the server) -->
-            <a href="/dev-login" class="alt">1-Click Master Admin Mode (Praveen)</a>
-            {% endif %}
-            {% if has_azure %}
-            <a href="/auth/azure" class="alt">
-                <svg width="16" height="16" viewBox="0 0 23 23" fill="none"><path fill="#f35325" d="M1 1h10v10H1z"/><path fill="#81bc06" d="M12 1h10v10H12z"/><path fill="#05a6f0" d="M1 12h10v10H1z"/><path fill="#ffba08" d="M12 12h10v10H12z"/></svg>
-                Sign in with Microsoft 365
-            </a>
-            {% endif %}
+            {% if allow_dev_login %}<a href="/dev-login" class="btn btn-secondary btn-block">Developer sign-in (local only)</a>{% endif %}
+            <p class="small muted">New here? <a href="/signup">Create an account</a></p>
         </div>
-        <div class="foot">Need access? Contact your admin.</div>
     </div>
-    <script>
-        document.getElementById('toggle-pw').addEventListener('click', function () {
-            var pw = document.getElementById('password');
-            var show = pw.type === 'password';
-            pw.type = show ? 'text' : 'password';
-            this.textContent = show ? 'Hide' : 'Show';
-            this.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
-        });
-    </script>
-</body>
-</html>
+</section>
+{% endblock %}
+{% block scripts %}<script src="/static/js/public.js?v={{ asset_v.publicjs }}"></script>{% endblock %}

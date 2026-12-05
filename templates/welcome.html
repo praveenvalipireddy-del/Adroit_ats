@@ -1,0 +1,111 @@
+{% extends "public_base.html" %}
+{% block title %}{{ product }} - Welcome{% endblock %}
+{% block top_links %}<a class="btn btn-quiet" href="/logout">Sign out</a>{% endblock %}
+{% block main %}
+<div class="wstep" id="welcome" data-state='{{ state|tojson|forceescape }}'>
+    <div class="progress" aria-hidden="true"><span class="on"></span><span id="p2"></span><span id="p3"></span></div>
+
+    <!-- Step 1: resume -->
+    <section id="s1" aria-labelledby="s1-t">
+        <p class="eyebrow">Step 1 of 3</p>
+        <h1 id="s1-t" tabindex="-1">Start with your resume</h1>
+        <p class="lead">We read it once to fill in your profile, and every tailored resume is built from it. Word (.docx) works best; PDF is fine.</p>
+        <div id="s1-pick">
+            <label class="drop" id="drop" for="resume-file">
+                <strong>Choose your resume</strong>
+                <span class="muted small">or drop the file here &middot; .docx, .pdf or .txt, up to 5 MB</span>
+            </label>
+            <input id="resume-file" type="file" accept=".docx,.pdf,.doc,.txt" hidden>
+            <p class="err" id="s1-err" role="alert" hidden></p>
+            <div class="actions"><button type="button" class="btn btn-quiet" id="skip-resume">I'll add it later</button></div>
+        </div>
+        <div id="s1-reading" class="card reading" role="status" hidden>
+            <span class="spinner" aria-hidden="true"></span>
+            <div><strong id="reading-name"></strong><p class="muted small">Reading your resume. This takes up to a minute.</p></div>
+        </div>
+    </section>
+
+    <!-- Step 2: a few questions -->
+    <section id="s2" aria-labelledby="s2-t" hidden>
+        <p class="eyebrow">Step 2 of 3</p>
+        <h1 id="s2-t" tabindex="-1">A few questions</h1>
+        <p class="lead" id="s2-lead">Your job search and the application autofill use these. Change anything we got wrong.</p>
+        <p class="alert alert-warn" id="s2-note" hidden></p>
+        <form id="f2" class="stack" novalidate>
+            <div class="field">
+                <label for="q-country">Where are you looking for work?</label>
+                <select id="q-country" class="input"></select>
+                <p class="hint">Your job search covers this country.</p>
+                <p class="err" data-err="country" hidden></p>
+            </div>
+            <div class="field">
+                <label for="q-title">What job are you looking for? <span class="from-resume" data-from="title" hidden>from your resume</span></label>
+                <input id="q-title" class="input" maxlength="150" placeholder="e.g. Data Analyst, Java Developer" autocomplete="organization-title">
+                <p class="err" data-err="title" hidden></p>
+            </div>
+            <div class="fields-2">
+                <div class="field">
+                    <label for="q-location">Your city <span class="from-resume" data-from="location" hidden>from your resume</span></label>
+                    <input id="q-location" class="input" maxlength="120" placeholder="e.g. Hyderabad" autocomplete="address-level2">
+                </div>
+                <div class="field">
+                    <label for="q-exp">Years of experience <span class="from-resume" data-from="experience_years" hidden>from your resume</span></label>
+                    <input id="q-exp" class="input" type="number" inputmode="numeric" min="0" max="60">
+                    <p class="err" data-err="experience_years" hidden></p>
+                </div>
+            </div>
+            <div class="fields-2">
+                <div class="field">
+                    <label for="q-phone">Phone <span class="from-resume" data-from="phone" hidden>from your resume</span></label>
+                    <input id="q-phone" class="input" type="tel" maxlength="40" autocomplete="tel">
+                    <p class="hint">Application forms ask for it. We never call or text it.</p>
+                </div>
+                <div class="field" id="q-visa-wrap">
+                    <label for="q-visa">Work authorization</label>
+                    <input id="q-visa" class="input" maxlength="80" placeholder="e.g. Citizen, H-1B, Open work permit">
+                    <p class="hint">Only asked for the United States and Canada.</p>
+                </div>
+            </div>
+            <div class="actions">
+                <button type="button" class="btn btn-quiet" id="back-1">Back</button>
+                <button type="submit" class="btn btn-primary">Continue</button>
+            </div>
+        </form>
+    </section>
+
+    <!-- Step 3: review -->
+    <section id="s3" aria-labelledby="s3-t" hidden>
+        <p class="eyebrow">Step 3 of 3</p>
+        <h1 id="s3-t" tabindex="-1">Check we got you right</h1>
+        <p class="lead">This is what your job search and applications will use. You can change it any time in My profile.</p>
+        <form id="f3" class="stack" novalidate>
+            <div class="card review">
+                <dl>
+                    <div><dt><label for="r-name">Name</label></dt><dd><input id="r-name" class="input" maxlength="80" autocomplete="name"><p class="err" data-err="name" hidden></p></dd></div>
+                    <div><dt>Looking for</dt><dd id="r-looking"></dd></div>
+                    <div><dt>Resume</dt><dd id="r-resume"></dd></div>
+                    <div><dt><label for="r-skills">Skills <span class="from-resume" data-from="primary_skills" hidden>from your resume</span></label></dt>
+                        <dd><input id="r-skills" class="input" maxlength="1000" placeholder="Comma separated, e.g. Python, SQL, Power BI"><div class="chips" id="r-chips" style="margin-top:8px;"></div></dd></div>
+                    <div><dt><label for="r-summary">About you <span class="from-resume" data-from="resume_summary" hidden>from your resume</span></label></dt>
+                        <dd><textarea id="r-summary" class="input" maxlength="3000" rows="3"></textarea></dd></div>
+                </dl>
+            </div>
+            <div class="card">
+                <h2 style="margin-bottom:12px;">What happens next</h2>
+                <ul class="next-list">
+                    <li><span aria-hidden="true">1.</span><span><b>See jobs that fit.</b> We search the job sites for your title in your country.</span></li>
+                    <li><span aria-hidden="true">2.</span><span><b>Tailor your resume to a job.</b> You see every change before you use it.</span></li>
+                    <li><span aria-hidden="true">3.</span><span><b>Apply faster.</b> The Chrome extension fills application forms from your profile; you review and submit.</span></li>
+                </ul>
+                <p class="small faint" style="margin-top:12px;" id="trial-line"></p>
+            </div>
+            <p class="err" id="s3-err" role="alert" hidden></p>
+            <div class="actions">
+                <button type="button" class="btn btn-quiet" id="back-2">Back</button>
+                <button type="submit" class="btn btn-primary" id="finish">Looks right, show me jobs</button>
+            </div>
+        </form>
+    </section>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/js/welcome.js?v={{ asset_v.welcome }}"></script>{% endblock %}

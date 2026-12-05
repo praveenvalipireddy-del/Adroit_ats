@@ -1,0 +1,47 @@
+{% extends "public_base.html" %}
+{% block title %}{{ product }} - Create your account{% endblock %}
+{% block top_links %}<a class="btn btn-quiet" href="/login">Sign in</a>{% endblock %}
+{% block body_class %}auth-page{% endblock %}
+{% block main %}
+<section class="auth narrow" aria-labelledby="t">
+    <div class="card">
+        <h1 id="t">Create your account</h1>
+        <p class="lead">Free for your first 7 days. No card needed.</p>
+        <div class="stack">
+            {% if refusal and not errors.form %}<p class="alert alert-warn" role="status">{{ refusal_text }}{% if contact_email %} Write to <a href="mailto:{{ contact_email }}">{{ contact_email }}</a>.{% endif %}</p>{% endif %}
+            {% if errors.form %}<p class="alert alert-bad" role="alert">{{ errors.form }}</p>{% endif %}
+            {% if google_enabled %}{% include "_google_button.html" %}{% endif %}
+            {% if google_enabled and password_signup %}<div class="or">or</div>{% endif %}
+            {% if password_signup %}
+            <form method="POST" action="/signup" class="stack" novalidate>
+                <div class="field">
+                    <label for="name">Name</label>
+                    <input id="name" class="input" type="text" name="name" value="{{ values.name or '' }}" autocomplete="name" maxlength="{{ name_max }}" required {% if errors.name %}aria-invalid="true" aria-describedby="name-err"{% endif %}>
+                    {% if errors.name %}<p class="err" id="name-err">{{ errors.name }}</p>{% endif %}
+                </div>
+                <div class="field">
+                    <label for="email">Email</label>
+                    <input id="email" class="input" type="email" name="email" value="{{ values.email or '' }}" autocomplete="email" spellcheck="false" required {% if errors.email %}aria-invalid="true" aria-describedby="email-err"{% endif %}>
+                    {% if errors.email %}<p class="err" id="email-err">{{ errors.email }}</p>{% endif %}
+                </div>
+                <div class="field">
+                    <label for="password">Password</label>
+                    <div class="pw">
+                        <input id="password" class="input" type="password" name="password" autocomplete="new-password" minlength="{{ password_min }}" required {% if errors.password %}aria-invalid="true"{% endif %} aria-describedby="pw-hint">
+                        <button type="button" class="pw-toggle" data-pw="password" aria-label="Show password">Show</button>
+                    </div>
+                    {% if errors.password %}<p class="err">{{ errors.password }}</p>{% endif %}
+                    <p class="hint" id="pw-hint">At least {{ password_min }} characters.</p>
+                </div>
+                <button type="submit" class="btn btn-primary btn-block">Create account</button>
+            </form>
+            {% elif not google_enabled %}
+            <p class="alert alert-warn">Sign-up is not open yet.{% if contact_email %} Write to <a href="mailto:{{ contact_email }}">{{ contact_email }}</a> and we will let you know.{% endif %}</p>
+            {% endif %}
+            <p class="small muted">By creating an account you agree to our <a href="/privacy">privacy policy</a>.</p>
+            <p class="small muted">Already have an account? <a href="/login">Sign in</a></p>
+        </div>
+    </div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="/static/js/public.js?v={{ asset_v.publicjs }}"></script>{% endblock %}

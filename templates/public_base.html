@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}{{ product }}{% endblock %}</title>
+    {% block meta %}<meta name="robots" content="noindex">{% endblock %}
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/css/public.css?v={{ asset_v.public }}">
+</head>
+<body class="{% block body_class %}{% endblock %}">
+<div class="shell">
+    <header class="top">
+        <a class="brand" href="{{ brand_href|default('/') }}"><span class="brand-mark" aria-hidden="true">{{ product[0] }}</span>{{ product }}</a>
+        <nav class="top-links" aria-label="Account">{% block top_links %}{% endblock %}</nav>
+    </header>
+    <main>{% block main %}{% endblock %}</main>
+    <footer class="foot">
+        <span>&copy; {{ product }}</span>
+        <a href="{{ app_url }}/privacy">Privacy</a>
+        {% if contact_email %}<a href="mailto:{{ contact_email }}">Contact</a>{% endif %}
+    </footer>
+</div>
+{% block scripts %}{% endblock %}
+</body>
+</html>

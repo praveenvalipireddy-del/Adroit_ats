@@ -10,6 +10,10 @@ import config
 
 logger = logging.getLogger("models")
 
+# The admin password the first database is seeded with. It is printed here, so production never accepts it
+# (authenticate_user) - set ADMIN_PASSWORD on the server.
+DEFAULT_ADMIN_PASSWORD = "Admin@2026"
+
 
 class DbRow(dict):
     """Row wrapper compatible with both SQLite Row and psycopg2 tuple/dict access."""
@@ -671,6 +675,8 @@ def init_db():
     # Individual plans (plans.py): periods, overrides, usage log, payments, Advanced requests.
     import plans as _plans
     _plans.create_tables(cursor)
+    import accounts as _accounts          # sign-up: email confirmation / password reset links (accounts.py)
+    _accounts.create_tables(cursor)
     # Company career portals whose public job feeds are read (career_boards.py). slug: the company's name
     # on that portal (Workday: tenant|wdN|site).
     cursor.execute("""
@@ -861,6 +867,15 @@ def migrate_db(conn):
             cursor.execute("ALTER TABLE users ADD COLUMN password_hash TEXT")
         except Exception:
             pass
+    # Sign-up (accounts.py): email_verified 1 = the address is confirmed (accounts made by an admin count as
+    # confirmed); google_sub = the Google account that signs in; auth_version goes up when every session of
+    # this person must end (password change, reset).
+    for col, decl in (("email_verified", "INTEGER DEFAULT 1"), ("google_sub", "TEXT"), ("auth_version", "INTEGER DEFAULT 0")):
+        if col not in u_cols:
+            try:
+                cursor.execute(f"ALTER TABLE users ADD COLUMN {col} {decl}")
+            except Exception:
+                pass
     if "region" not in u_cols:          # USA / India team (regions.py)
         try:
             cursor.execute("ALTER TABLE users ADD COLUMN region TEXT")
@@ -934,7 +949,10 @@ def migrate_db(conn):
         # one-line summary stays in `description`.
         "full_description": "TEXT",
         # How the team applied to this job (Jobs tab "Applied" column): '', portal, email, both.
-        "apply_status": "TEXT"
+        "apply_status": "TEXT",
+        # A job one person added for themselves (an Individual's tracked application / saved job): only they see
+        # it. NULL = the shared pool (scraped postings, the recruiting team's own requirements).
+        "owner_user_id": "INTEGER"
     }
     for col, c_type in job_new_cols.items():
         if col.lower() not in j_cols:
@@ -1001,7 +1019,7 @@ def migrate_db(conn):
 
     # Ensure default Admin account has password_hash and 'Admin' role
     try:
-        default_admin_hash = generate_password_hash("Admin@2026")
+        default_admin_hash = generate_password_hash(DEFAULT_ADMIN_PASSWORD)
         cursor.execute("SELECT id, password_hash, role FROM users WHERE email = ?", ("praveen@adroit-ai.com",))
         admin_user = cursor.fetchone()
         if admin_user:
@@ -1039,7 +1057,7 @@ def migrate_db(conn):
         else:
             cursor.execute("SELECT password_hash FROM users WHERE email = ?", ("praveen@adroit-ai.com",))
             pw_row = cursor.fetchone()
-            if pw_row and pw_row["password_hash"] and check_password_hash(pw_row["password_hash"], "Admin@2026"):
+            if pw_row and pw_row["password_hash"] and check_password_hash(pw_row["password_hash"], DEFAULT_ADMIN_PASSWORD):
                 logger.warning("SECURITY: the admin account still uses the default password published in the source code. "
                                "Set ADMIN_PASSWORD in the server environment to change it.")
 
@@ -1255,7 +1273,8 @@ def create_user(name, email, password, role="Recruiter", avatar_url=None, region
     """Creates a new recruiter account with hashed password."""
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT id FROM users WHERE email = ?", (email,))
+    email = (email or "").strip()
+    cursor.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(?)", (email,))
     if cursor.fetchone():
         conn.close()
         raise ValueError(f"User with email '{email}' already exists.")
@@ -1283,7 +1302,7 @@ def authenticate_user(email, password):
     """Verifies user credentials and returns safe user dict if authenticated."""
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT id, name, email, password_hash, role, avatar_url, created_at FROM users WHERE email = ?", (email,))
+    cursor.execute("SELECT id, name, email, password_hash, role, avatar_url, created_at FROM users WHERE LOWER(email) = LOWER(?)", ((email or "").strip(),))
     row = cursor.fetchone()
     conn.close()
     if not row:
@@ -1291,10 +1310,10 @@ def authenticate_user(email, password):
     user = dict(row)
     p_hash = user.get("password_hash")
     if not p_hash:
-        if password in ["Admin@2026", "Password@123", "password"]:
-            update_user_password(user["id"], password)
-            del user["password_hash"]
-            return user
+        return None                       # no password set (a Google-only account, or an old row): never a default
+    if config.ENV == "production" and password == DEFAULT_ADMIN_PASSWORD:
+        # The seeded admin password is printed in the source: in production it never signs anyone in.
+        logger.warning("SECURITY: sign-in with the default admin password was refused. Set ADMIN_PASSWORD on the server.")
         return None
     if check_password_hash(p_hash, password):
         del user["password_hash"]
@@ -1671,8 +1690,9 @@ def _parse_db_timestamp(value):
 
 
 def get_jobs(query=None, location=None, source=None, job_type=None, contract_only=False, is_24h_only=False, country=None,
-             my_experience=None, include_unstated=True, type_filter=None, max_age_hours=None, roles=None):
-    """my_experience: the consultant's years - hides jobs that need clearly more (see job_experience).
+             my_experience=None, include_unstated=True, type_filter=None, max_age_hours=None, roles=None, individual_user_id=None):
+    """individual_user_id: the search is an Individual's - only what job_visible_to_individual allows.
+    my_experience: the consultant's years - hides jobs that need clearly more (see job_experience).
     Every returned job carries "experience": {min, max, source, level, label}."""
     import job_experience
     import job_types
@@ -1696,6 +1716,12 @@ def get_jobs(query=None, location=None, source=None, job_type=None, contract_onl
     source_clean = (source or "").lower().replace(".com", "").replace(" usa", "").strip()
 
     for j in jobs_list:
+        if individual_user_id:
+            if not job_visible_to_individual(j, individual_user_id):
+                continue
+            j.pop("apply_status", None)               # the team's own "applied" mark; theirs is on their application
+        elif j.get("owner_user_id"):
+            continue                                  # a person's private row never shows in the team's Jobs list
         title = (j.get("title") or "").lower()
         company = (j.get("company") or "").lower()
         desc = (j.get("description") or "").lower()
@@ -1855,7 +1881,20 @@ def update_job_recruiter_info(job_id, email=None, phone=None, name=None, salary=
         conn.commit()
     conn.close()
 
-def save_or_update_scraped_job(job_data, match_title_company=True):
+def job_visible_to_individual(job, user_id) -> bool:
+    """May an Individual see this job? Their own private rows, and the shared pool of public postings - never the
+    recruiting team's own requirements (pasted / read from a vendor's email) or another person's private rows."""
+    if not job:
+        return False
+    owner = job.get("owner_user_id")
+    if owner:
+        return int(owner) == int(user_id)
+    return not (job.get("source") or "").strip().lower().startswith(("manual", "email"))
+
+
+def save_or_update_scraped_job(job_data, match_title_company=True, owner_user_id=None):
+    """owner_user_id: the job is one person's private row (an Individual's tracked application / saved job). It is
+    matched only against that person's own rows, and a shared row is never matched to a private one."""
     conn = get_db_connection()
     cursor = conn.cursor()
 
@@ -1874,15 +1913,16 @@ def save_or_update_scraped_job(job_data, match_title_company=True):
     match_score = job_data.get("match_score", 90)
     country = job_data.get("country", "United States")
 
-    # Check if this job exists by URL or title+company
+    # Check if this job exists by URL or title+company - within the same owner (shared pool, or this person's rows)
+    own_sql, own_args = ("owner_user_id = ?", (int(owner_user_id),)) if owner_user_id else ("owner_user_id IS NULL", ())
     existing = None
     if url:
-        cursor.execute("SELECT id, recruiter_email FROM jobs WHERE url = ?", (url,))
+        cursor.execute(f"SELECT id, recruiter_email FROM jobs WHERE url = ? AND {own_sql}", (url,) + own_args)
         existing = cursor.fetchone()
     if not existing and match_title_company:
         # (off for requirement emails: two vendors sending the same title + client are two separate
         # submissions, each with its own recruiter - see inbox_requirements)
-        cursor.execute("SELECT id, recruiter_email FROM jobs WHERE title = ? AND company = ?", (title, company))
+        cursor.execute(f"SELECT id, recruiter_email FROM jobs WHERE title = ? AND company = ? AND {own_sql}", (title, company) + own_args)
         existing = cursor.fetchone()
 
     if existing:
@@ -1904,13 +1944,13 @@ def save_or_update_scraped_job(job_data, match_title_company=True):
         INSERT INTO jobs (
             title, company, location, job_type, salary,
             source, url, recruiter_email, recruiter_phone, recruiter_name,
-            description, matched_skills, match_score, country, status, is_24h
+            description, matched_skills, match_score, country, status, is_24h, owner_user_id
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Open', 1)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Open', 1, ?)
         """, (
             title, company, location, job_type, salary,
             source, url, recruiter_email, recruiter_phone, recruiter_name,
-            description, matched_skills, match_score, country
+            description, matched_skills, match_score, country, int(owner_user_id) if owner_user_id else None
         ))
         conn.commit()
         job_id = cursor.lastrowid

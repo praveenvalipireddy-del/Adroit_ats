@@ -668,6 +668,9 @@ def init_db():
         meta_value TEXT
     );
     """)
+    # Individual plans (plans.py): periods, overrides, usage log, payments, Advanced requests.
+    import plans as _plans
+    _plans.create_tables(cursor)
     # Company career portals whose public job feeds are read (career_boards.py). slug: the company's name
     # on that portal (Workday: tenant|wdN|site).
     cursor.execute("""

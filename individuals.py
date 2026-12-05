@@ -5,12 +5,9 @@ id), created together by an admin. They get Jobs, their profile, their applicati
 tailoring (AI), the Apollo hiring team on a job and the Autofill extension (with AI answers) - no Gmail outreach,
 no recruiter / admin screens, and nothing of anyone else's.
 
-Per-person settings live in app_meta (no schema change):
-  individual_limit:<uid>     live job searches allowed per day (default DEFAULT_DAILY_LIMIT)
+Limits come from the person's plan (plans.py: trial / pro / advanced, with admin overrides). app_meta keeps:
   individual_disabled:<uid>  "1" = can't log in
-  individual_searches:<uid>  "YYYY-MM-DD:<count>" - today's live searches
-  individual_paid:<uid>      "1" = may use the paid portals (Naukri, LinkedIn recruiter posts - Apify credits); off by default
-  individual_paid_limit:<uid>       paid live searches allowed per day (default DEFAULT_PAID_LIMIT)
+  individual_searches:<uid>  "YYYY-MM-DD:<count>" - today's live searches (the daily cap's atomic counter)
   individual_paid_searches:<uid>    "YYYY-MM-DD:<count>" - today's paid live searches
 """
 from datetime import datetime, timezone
@@ -55,6 +52,9 @@ ALLOWED = {
     "api_ext_answers": {"POST"}, "api_ext_answers_save": {"POST"},                                 # AI answers to the form's extra questions
     "api_ext_job_status": {"POST"}, "api_ext_version": {"GET"}, "api_ext_linkedin_messaged": {"POST"}, "api_ext_save_job": {"POST"}, "api_ext_applied": {"POST"},
     "api_individual_me": {"GET"},
+    # Plan & billing (plans.py, billing.py)
+    "api_plan_me": {"GET"}, "api_plan_request": {"POST"}, "api_billing_order": {"POST"}, "api_billing_verify": {"POST"},
+    "api_billing_webhook": {"POST"},                             # signature-checked; never depends on who is signed in
 }
 
 # First entry is the default. The paid sources (PAID_SOURCES) are only offered to an Individual the admin turned
@@ -127,12 +127,40 @@ def clean_limit(value):
     return n if 1 <= n <= MAX_DAILY_LIMIT else None
 
 
+# Limits now come from the person's plan (plans.py): plan defaults, overridden per person by the admin. The old
+# per-person app_meta limits (individual_limit / individual_paid / individual_paid_limit) are no longer read.
+
+def _limits(conn, uid):
+    import plans
+    return plans.entitlement(conn, uid)["limits"]
+
+
+def _override(conn, uid, feature, **values):
+    import plans
+    ov = plans.get_overrides(conn, uid)
+    entry = dict(ov.get(feature) or {})
+    for k, v in values.items():
+        if v is _DROP:
+            entry.pop(k, None)
+        else:
+            entry[k] = v
+    if entry:
+        ov[feature] = entry
+    else:
+        ov.pop(feature, None)
+    plans.set_overrides(conn, uid, ov, None)
+
+
+_DROP = object()
+
+
 def daily_limit(conn, uid) -> int:
-    return clean_limit(_get(conn, f"individual_limit:{int(uid)}")) or DEFAULT_DAILY_LIMIT
+    daily = _limits(conn, uid)["job_search"]["daily"]
+    return MAX_DAILY_LIMIT if daily is None else daily
 
 
 def set_daily_limit(conn, uid, limit) -> None:
-    _set(conn, f"individual_limit:{int(uid)}", str(int(limit)))
+    _override(conn, uid, "job_search", daily=int(limit))
 
 
 def is_disabled(conn, uid) -> bool:
@@ -162,19 +190,31 @@ def paid_searches_today(conn, uid) -> int:
 
 
 def has_paid(conn, uid) -> bool:
-    return _get(conn, f"individual_paid:{int(uid)}") == "1"
+    """Premium (paid) portals are on the person's plan, or the admin turned them on for this person."""
+    return _limits(conn, uid)["paid_search"]["period"] != 0
 
 
 def set_paid(conn, uid, on: bool) -> None:
-    _set(conn, f"individual_paid:{int(uid)}", "1" if on else "0")
+    import plans
+    plan = plans.entitlement(conn, uid)["plan"]
+    plan_default = plans.get_settings(conn)["limits"][plan]["paid_search"]
+    if not on:
+        _override(conn, uid, "paid_search", period=0)
+    elif plan_default["period"] == 0:
+        # not on this plan: allowed for this person, with a daily cap (DEFAULT_PAID_LIMIT unless one is set)
+        daily = (plans.get_overrides(conn, uid).get("paid_search") or {}).get("daily") or plan_default["daily"] or DEFAULT_PAID_LIMIT
+        _override(conn, uid, "paid_search", period=None, daily=daily)
+    else:
+        _override(conn, uid, "paid_search", period=_DROP)
 
 
 def paid_limit(conn, uid) -> int:
-    return clean_limit(_get(conn, f"individual_paid_limit:{int(uid)}")) or DEFAULT_PAID_LIMIT
+    daily = _limits(conn, uid)["paid_search"]["daily"]
+    return MAX_DAILY_LIMIT if daily is None else daily
 
 
 def set_paid_limit(conn, uid, limit) -> None:
-    _set(conn, f"individual_paid_limit:{int(uid)}", str(int(limit)))
+    _override(conn, uid, "paid_search", daily=int(limit))
 
 
 def _reserve(conn, key, limit) -> bool:

@@ -106,6 +106,10 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
                     <span>My profile</span>
                 </a>
+                <a href="#plan" class="nav-item" data-tab="plan" id="nav-plan">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
+                    <span>Plan & billing</span>
+                </a>
                 {% endif %}
                 <a href="#jobs" class="nav-item" data-tab="jobs">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>
@@ -208,6 +212,7 @@
 
             <!-- Dynamic Tab Panes -->
             <main class="content-area">
+                {% if is_individual %}<div id="plan-banner" class="bp-banner" role="status" hidden></div>{% endif %}
 
                 <!-- TAB 1: 24-HOUR USA IT JOBS TABLE & OUTREACH -->
                 <div class="tab-pane" id="tab-jobs">
@@ -599,6 +604,7 @@
                 </div>
 
 {% if is_individual %}
+                {% if is_individual %}<div class="tab-pane" id="tab-plan"><div id="plan-root"><p class="bp-muted">Loading your plan...</p></div></div>{% endif %}
                 <div class="tab-pane" id="tab-myprofile">
                     <div class="section-header"><div><h2>My profile</h2>
                         <p>One profile per login. Job matching and the Autofill extension use it.</p></div></div>
@@ -1002,15 +1008,10 @@
                             <div style="font-size: 1.8rem; font-weight: 700; color: #7c3aed; margin-top: 6px;">{{ candidates|length }}</div>
                             <div style="font-size: 0.75rem; color: #94a3b8; margin-top: 4px;">Across all recruiters</div>
                         </div>
-                        <div class="stat-card" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; box-shadow: var(--shadow-card);">
-                            <div style="font-size: 0.75rem; font-weight: 600; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em;">Data Isolation Engine</div>
-                            <div style="font-size: 1.15rem; font-weight: 700; color: #059669; margin-top: 10px; display: flex; align-items: center; gap: 6px;">
-                                <span style="width: 8px; height: 8px; border-radius: 50%; background: #059669; display: inline-block;"></span> Active & Scoped
-                            </div>
-                            <div style="font-size: 0.75rem; color: #94a3b8; margin-top: 4px;">Recruiter B cannot see Recruiter A's bench</div>
-                        </div>
                     </div>
 
+                    <!-- Individuals & billing (static/js/billing.js) -->
+                    <div id="billing-admin" class="bp-admin-wrap"></div>
                     <!-- Recruiters Table -->
                     <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; box-shadow: var(--shadow-card);">
                         <div style="padding: 16px 20px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; background: #f8fafc;">
@@ -1645,6 +1646,7 @@
         window.INDIVIDUAL_SOURCES = {{ individual_sources | tojson }};
         window.INDIVIDUAL_USAGE = {{ individual_usage | tojson }};</script>
     <script src="/static/js/app.js?v=5.99.32"></script>
+    <script src="/static/js/billing.js?v={{ asset_v.billing }}"></script>
 
     <!-- Recruiter Management Inline Fallback: app.js defines all of these with toast-based
          feedback and no page reloads. These only fire if app.js somehow failed to load -

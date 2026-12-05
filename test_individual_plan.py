@@ -247,7 +247,7 @@ try:
         check("app.js?v=5.99.32" in page.content(), "cache-buster not bumped to 5.99.32")
         page.wait_for_selector("#tab-jobs.active", timeout=10000)
         visible = [t.strip() for t in page.locator(".nav-menu .nav-item:visible span").all_inner_texts() if t.strip()]
-        check([v for v in visible if v != "LIVE 24h"] == ["My profile", "Jobs", "Resume Optimizer", "My applications", "Autofill extension"],
+        check([v for v in visible if v != "LIVE 24h"] == ["My profile", "Plan & billing", "Jobs", "Resume Optimizer", "My applications", "Autofill extension"],
               f"the Individual menu: {visible}")
         for sel in ("#btn-header-scrape-us", "#btn-open-paste-draft-modal", "#btn-open-add-consultant", "a[data-tab=vendors]", "a[data-tab=sourcing]"):
             check(not page.is_visible(sel), f"{sel} hidden for an Individual")

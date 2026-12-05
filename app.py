@@ -10,7 +10,7 @@ import json
 import hashlib
 import logging
 from pathlib import Path
-from flask import Flask, render_template, render_template_string, request, jsonify, session, redirect, url_for, send_file, Response, make_response
+from flask import Flask, render_template, render_template_string, request, jsonify, session, redirect, url_for, send_file, Response, make_response, g
 from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.utils import secure_filename
 import msal
@@ -48,7 +48,9 @@ import canada_job_scrapers
 import sourcing_tracker
 import linkedin_outreach
 import vendors
+import billing
 import individuals
+import plans
 import job_experience
 from datetime import datetime, timedelta, timezone, date as date_cls
 from flask.json.provider import DefaultJSONProvider
@@ -217,6 +219,88 @@ def _individual_plan_scope():
     return None
 
 
+def _plan_user():
+    """The signed-in Individual for plan metering (website session or the extension's key), or None."""
+    user = current_user()
+    if not user and request.path.startswith("/api/ext/"):
+        user = _ext_user()
+    return user if individuals.is_individual(user) else None
+
+
+def _plan_request_mode():
+    data = request.get_json(silent=True)
+    if isinstance(data, dict):
+        return str(data.get("mode") or "")
+    return str(request.form.get("mode") or "")
+
+
+def _plan_applies(endpoint):
+    """Does this request use a metered feature? (plans.METERED; some routes only for certain requests)"""
+    if endpoint == "api_applications":
+        return request.method == "POST"
+    if endpoint == "api_job_apply_status":
+        return str((request.get_json(silent=True) or {}).get("status") or "").lower() == "applied"
+    if endpoint == "api_read_requirement" and (request.get_json(silent=True) or {}).get("duplicates_only"):
+        return False                                   # only the "already applied" check - no read
+    return request.method == "POST"
+
+
+def _plan_free():
+    """A metered route did no costly work for this request (nothing to AI / Apollo / a portal): don't count it."""
+    g.plan_free = True
+
+
+@app.before_request
+def _plan_gate():
+    """Individual plans (plans.py): refuse a metered feature (402) when the plan has ended or its limit is used."""
+    feature = plans.METERED.get(request.endpoint or "")
+    if not feature or feature not in plans.BLOCKING_FEATURES or not _plan_applies(request.endpoint) \
+            or request.endpoint in plans.GATE_IN_ROUTE:
+        return None
+    user = _plan_user()
+    if not user:
+        return None
+    conn = models.get_db_connection()
+    try:
+        ok, body = plans.check(conn, user["id"], feature)
+    finally:
+        conn.close()
+    return None if ok else (jsonify(body), 402)
+
+
+@app.after_request
+def _plan_meter(response):
+    """Record one use of a metered feature after it succeeded (a failed request never uses up the plan)."""
+    try:
+        feature = plans.METERED.get(request.endpoint or "")
+        if not feature or not (200 <= response.status_code < 300) or not _plan_applies(request.endpoint) \
+                or getattr(g, "plan_free", False):
+            return response
+        user = _plan_user()
+        if not user:
+            return response
+        body = response.get_json(silent=True) if response.is_json else None
+        if isinstance(body, dict) and body.get("error"):
+            return response
+        if feature == "resume_tailor":
+            if _plan_request_mode() == "analyze":             # the match check / choose-changes step: not a tailored resume yet
+                return response
+            if isinstance(body, dict) and (body.get("changed") is False or body.get("optimized") is False):
+                return response                                  # nothing was tailored (AI unavailable / left as it is)
+        source = "extension" if request.path.startswith("/api/ext/") else "web"
+        data = request.get_json(silent=True) or {}
+        job = data.get("job") if isinstance(data, dict) and isinstance(data.get("job"), dict) else {}
+        ref = str((data.get("job_id") if isinstance(data, dict) else None) or job.get("url") or job.get("title") or "")
+        conn = models.get_db_connection()
+        try:
+            plans.record(conn, user["id"], feature, source, ref)
+        finally:
+            conn.close()
+    except Exception:
+        logger.exception("Plan usage could not be recorded")
+    return response
+
+
 def _individual_profile_id(user):
     """An Individual's one profile (the consultant assigned to them), or None."""
     rows = models.get_candidates(user_id=user["id"], is_admin=False) if user else []
@@ -242,7 +326,7 @@ def _asset_version(rel_path):
         return "0"
 
 
-ASSET_VERSIONS = {"css": _asset_version("css/style.css")}
+ASSET_VERSIONS = {"css": _asset_version("css/style.css"), "billing": _asset_version("js/billing.js")}
 
 
 @app.context_processor
@@ -955,10 +1039,15 @@ def api_jobs_search():
         paid = source in individuals.PAID_SOURCES     # only offered when the admin turned paid portals on for them
     no_scrape = (bool(data.get("no_scrape")) and paid) or company_sites     # company sites: read by the career-board sync, never a portal scrape
     will_scrape = (len(results) == 0 and not no_scrape) or (live_scrape and not company_sites and not (indiv and no_scrape))
-    limit_reached, usage = False, None
+    limit_reached, usage, plan_block = False, None, None
+    plan_feature = "paid_search" if paid else "job_search"
     if indiv:
         conn = models.get_db_connection()
         try:
+            if will_scrape:
+                ok, plan_block = plans.check(conn, user["id"], plan_feature)     # plan ended / plan limit used
+                if not ok:
+                    will_scrape, limit_reached = False, True
             # paid portals have their own (smaller) daily cap; free portals the normal daily limit
             reserve = individuals.reserve_paid_search if paid else individuals.reserve_search
             if will_scrape and not reserve(conn, user["id"]):
@@ -966,6 +1055,7 @@ def api_jobs_search():
             usage = individuals.usage(conn, user["id"])
         finally:
             conn.close()
+    scraped_ok = False
     if will_scrape:
         scrape_query = query or (roles[0].split(" / ")[0] if roles else "") or "Software Engineer"
         try:
@@ -993,6 +1083,7 @@ def api_jobs_search():
                     sources=us_picked
                 )
                 scrape_sources = scrape_res.get("sources")
+            scraped_ok = True
             results = models.get_jobs(
                 query=query if query else None,
                 location=location if location and location.lower() != "united states" else None,
@@ -1025,6 +1116,12 @@ def api_jobs_search():
             r.pop("full_description", None)
             r["has_full_description"] = True
 
+    if indiv and scraped_ok:                    # a live portal search ran (a crashed scrape isn't counted): one use of the plan
+        conn = models.get_db_connection()
+        try:
+            plans.record(conn, user["id"], plan_feature, "web", (query or "")[:100])
+        finally:
+            conn.close()
     return jsonify({
         "jobs": results,
         "results": results,
@@ -1035,7 +1132,8 @@ def api_jobs_search():
         "is_24h_only": is_24h_only,
         "source": source,
         "limit_reached": limit_reached,
-        "usage": usage
+        "usage": usage,
+        "plan_block": plan_block,
     })
 
 def _capture_vendor(user, job, email="", cand=None, vendor_company="", client=""):
@@ -1374,6 +1472,8 @@ def api_read_requirement():
         "skills": [str(x).strip() for x in (fields.get("skills") or []) if str(x).strip()][:10],
         "ai": bool(fields),
     }
+    if not fields:
+        _plan_free()                                   # no AI read happened (AI off or it failed): the regex read is free
     out["brief"] = {k: v for k, v in application_brief.brief(raw).items() if k != "model"}
     cid = _int_or_none(data.get("candidate_id"))
     out["duplicates"] = _duplicates(cid, out["title"], out["company"], out["recruiter_email"]) if cid and can_access_candidate(user, cid) else []
@@ -2739,6 +2839,8 @@ def api_super_apply_reveal():
                                         title=str(data.get("title") or "")[:200], location=str(data.get("location") or "")[:200])
         finally:
             conn.close()
+    if not res.get("matched") or res.get("already_saved"):
+        _plan_free()                                   # no Apollo credit used
     if res.get("verified") and not (job.get("recruiter_email") or "").strip():
         models.update_job_recruiter_info(job["id"], email=res["email"], name=res.get("name") or "")
         res["saved_on_job"] = True
@@ -3275,6 +3377,8 @@ def api_ext_match():
                 result = autofill.match_from_analysis(res)
         except Exception as ex:
             logger.warning(f"Extension match: AI unavailable ({resume_bot._explain_gemini_error(ex)}) - keyword check used")
+    if not result:
+        _plan_free()                                   # the free keyword check
     return jsonify(result or autofill.keyword_match(cand, job))
 
 
@@ -3290,6 +3394,7 @@ def api_ext_answers():
         return jsonify({"error": "Consultant not found"}), 404
     questions = [q for q in autofill.clean_questions(data.get("questions")) if not autofill.AUTH_QUESTION.search(q["label"])]
     if not questions:
+        _plan_free()
         return jsonify({"answers": {}, "reused": []})
     # answers this consultant already gave on an earlier form: reused, only the new questions go to the AI
     conn = models.get_db_connection()
@@ -3298,7 +3403,16 @@ def api_ext_answers():
     finally:
         conn.close()
     if not ask:
+        _plan_free()                                   # all reused - no AI, and allowed even with no AI quota left
         return jsonify({"answers": reused, "reused": sorted(reused)})
+    if individuals.is_individual(user):
+        conn = models.get_db_connection()
+        try:
+            ok, block = plans.check(conn, user["id"], "ai_answers")
+        finally:
+            conn.close()
+        if not ok:
+            return jsonify(dict(block, answers=reused, reused=sorted(reused))), 402
     _ensure_resume_text(cand)
     job = autofill.clean_job(data.get("job"))
     try:
@@ -4131,7 +4245,7 @@ def _create_individual(admin, name, email, password, data):
     if not title:
         return jsonify({"error": "Job title is required - it is what their job search looks for."}), 400
     raw_limit = data.get("daily_limit")
-    limit = individuals.clean_limit(raw_limit) if str(raw_limit or "").strip() else individuals.DEFAULT_DAILY_LIMIT
+    limit = individuals.clean_limit(raw_limit) if str(raw_limit or "").strip() else "plan"     # "plan": the plan's own cap
     if not limit:
         return jsonify({"error": f"Daily job searches must be a whole number from 1 to {individuals.MAX_DAILY_LIMIT}."}), 400
     region = regions.candidate_region({"country": country})
@@ -4144,11 +4258,14 @@ def _create_individual(admin, name, email, password, data):
                                       visa_status="", target_rate="", assigned_user_id=uid)
     conn = models.get_db_connection()
     try:
-        individuals.set_daily_limit(conn, uid, limit)
+        plans.ensure_started(conn, uid)                 # the free trial starts now
+        if limit != "plan":
+            individuals.set_daily_limit(conn, uid, limit)
+        limit = individuals.daily_limit(conn, uid)
     finally:
         conn.close()
     models.log_activity(admin["id"], admin["name"], "Created Individual", "User", uid,
-                        f"Admin created Individual account for {name} ({email}), {country}, {limit} searches/day")
+                        f"Admin created Individual account for {name} ({email}), {country}, free trial, {limit} searches/day")
     return jsonify({"success": True, "user": {"id": uid, "name": name, "email": email, "role": individuals.ROLE},
                     "candidate_id": cand_id})
 
@@ -4201,6 +4318,335 @@ def api_individual_me():
     finally:
         conn.close()
     return jsonify({"profile_id": _individual_profile_id(user), **usage})
+
+# --- Plan & billing (plans.py, billing.py) -------------------------------------------------------------------
+
+def _plan_me_payload(conn, user):
+    s = plans.get_settings(conn)
+    e = plans.entitlement(conn, user["id"])
+    cur = conn.cursor()
+    cur.execute("SELECT id, status, created_at FROM plan_requests WHERE user_id = ? ORDER BY id DESC LIMIT 1", (user["id"],))
+    req = cur.fetchone()
+    return {"entitlement": e, "features": plans.FEATURE_LABELS, "razorpay_ready": billing.configured(),
+            "can_buy_pro": billing.can_buy_pro(e),
+            "pro": {"price_paise": s["pro_price_paise"], "period_days": s["pro_period_days"], "limits": s["limits"]["pro"]},
+            "trial": {"days": s["trial_days"], "limits": s["limits"]["trial"]},
+            "advanced": {"requested": dict(req) if req else None},
+            "payments": [{k: p[k] for k in ("id", "amount_paise", "status", "created_at", "paid_at", "provider")}
+                         for p in billing.list_payments(conn, user["id"], limit=20) if p["status"] in ("paid", "refunded")]}
+
+
+@app.route("/api/plan/me", methods=["GET"])
+def api_plan_me():
+    """An Individual's plan, days left, usage against limits, and the Pro price (Advanced has no price)."""
+    user = current_user()
+    if not individuals.is_individual(user):
+        return jsonify({"error": "Individual accounts only."}), 403
+    conn = models.get_db_connection()
+    try:
+        return jsonify(_plan_me_payload(conn, user))
+    finally:
+        conn.close()
+
+
+@app.route("/api/plan/request", methods=["POST"])
+def api_plan_request():
+    """Advanced plan: 'Request a call back' - saved for the admin (Admin & Settings -> Individuals & billing)."""
+    user = current_user()
+    if not individuals.is_individual(user):
+        return jsonify({"error": "Individual accounts only."}), 403
+    data = request.get_json(silent=True) or {}
+    phone = str(data.get("phone") or "").strip()[:40]
+    if len(re.sub(r"\D", "", phone)) < 7:
+        return jsonify({"error": "Please enter a phone number we can call."}), 400
+    now = plans.now_iso()
+    conn = models.get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("""INSERT INTO plan_requests (user_id, phone, preferred_time, message, status, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, 'new', ?, ?)""",
+                    (user["id"], phone, str(data.get("preferred_time") or "").strip()[:100],
+                     str(data.get("message") or "").strip()[:1000], now, now))
+        conn.commit()
+    finally:
+        conn.close()
+    models.log_activity(user["id"], user.get("name") or "", "Advanced plan request", "Billing", user["id"], f"Call back requested on {phone}")
+    return jsonify({"success": True, "message": "Thanks! Our team will call you shortly."})
+
+
+@app.route("/api/billing/order", methods=["POST"])
+def api_billing_order():
+    """Start a Pro payment: a Razorpay order for the current Pro price."""
+    user = current_user()
+    if not individuals.is_individual(user):
+        return jsonify({"error": "Individual accounts only."}), 403
+    conn = models.get_db_connection()
+    try:
+        return jsonify(billing.create_order(conn, user))
+    except billing.BillingError as e:
+        return jsonify({"error": str(e)}), e.status
+    finally:
+        conn.close()
+
+
+@app.route("/api/billing/verify", methods=["POST"])
+def api_billing_verify():
+    """Razorpay Checkout finished: check the signature, confirm with Razorpay, add Pro."""
+    user = current_user()
+    if not individuals.is_individual(user):
+        return jsonify({"error": "Individual accounts only."}), 403
+    data = request.get_json(silent=True) or {}
+    order_id = str(data.get("razorpay_order_id") or "")
+    payment_id = str(data.get("razorpay_payment_id") or "")
+    conn = models.get_db_connection()
+    try:
+        row = billing._payment_by(conn, "razorpay_order_id", order_id) if order_id else None
+        if not row or int(row["user_id"]) != int(user["id"]):
+            return jsonify({"error": "Payment not found."}), 404
+        if not billing.verify_checkout_signature(order_id, payment_id, data.get("razorpay_signature")):
+            return jsonify({"error": "The payment could not be verified. If money was taken, contact us with your payment id."}), 400
+        billing.settle(conn, order_id, payment_id, by="checkout")
+        return jsonify({"success": True, **_plan_me_payload(conn, user)})
+    except billing.BillingError as e:
+        return jsonify({"error": str(e)}), e.status
+    finally:
+        conn.close()
+
+
+@app.route("/api/billing/webhook", methods=["POST"])
+def api_billing_webhook():
+    """Razorpay webhook (no login): payment.captured / order.paid add Pro even if the browser was closed."""
+    raw = request.get_data(cache=True) or b""
+    if not billing.verify_webhook_signature(raw, request.headers.get("X-Razorpay-Signature")):
+        return jsonify({"error": "bad signature"}), 400
+    try:
+        event = json.loads(raw.decode("utf-8") or "{}")
+    except ValueError:
+        return jsonify({"error": "bad body"}), 400
+    conn = models.get_db_connection()
+    try:
+        outcome = billing.handle_webhook(conn, event)
+    except billing.BillingError as e:
+        logger.warning("Razorpay webhook not settled, asking Razorpay to retry: %s", e)
+        return jsonify({"error": "retry later"}), 503
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "outcome": outcome})
+
+
+# --- Admin: Individuals & billing --------------------------------------------------------------------------
+
+def _plans_admin():
+    user = current_user()
+    if not user or "Admin" not in (user.get("role") or ""):
+        return None, (jsonify({"error": "Admin permission required."}), 403)
+    return user, None
+
+
+def _plan_log(admin, target_id, action, details):
+    models.log_activity(admin["id"], admin["name"], action, "Billing", target_id, details)
+
+
+def _plan_row(conn, u):
+    e = plans.entitlement(conn, u["id"])
+    pays = billing.list_payments(conn, u["id"], limit=1)
+    return {"id": u["id"], "name": u.get("name"), "email": u.get("email"), "plan": e["plan"], "plan_label": e["plan_label"],
+            "status": e["status"], "period": e["period"], "days_left": e["days_left"], "queued_until": e["queued_until"],
+            "limits": e["limits"], "used": e["used"], "overrides": plans.get_overrides(conn, u["id"]),
+            "assigned_recruiter_id": plans.get_assigned_recruiter(conn, u["id"]), "last_payment": pays[0] if pays else None}
+
+
+@app.route("/api/admin/plans/individuals", methods=["GET"])
+def api_admin_plans_individuals():
+    admin, err = _plans_admin()
+    if err:
+        return err
+    conn = models.get_db_connection()
+    try:
+        return jsonify([_plan_row(conn, u) for u in models.get_users() if individuals.is_individual(u)])
+    finally:
+        conn.close()
+
+
+@app.route("/api/admin/plans/individuals/<int:uid>", methods=["POST"])
+def api_admin_plans_individual(uid):
+    """Admin: change plan (with end date or open-ended), extend the current period, set the person's limits,
+    assign a recruiter (Advanced), disable / enable."""
+    admin, err = _plans_admin()
+    if err:
+        return err
+    target = models.get_user_by_id(uid)
+    if not individuals.is_individual(target):
+        return jsonify({"error": "That account is not an Individual."}), 404
+    data = request.get_json(silent=True) or {}
+    done = []
+    conn = models.get_db_connection()
+    try:
+        plans.ensure_started(conn, uid)
+        if "plan" in data:
+            plans.set_plan(conn, uid, str(data.get("plan") or ""), data.get("ends_at") or None, admin["id"])
+            done.append(f"plan {data.get('plan')} until {data.get('ends_at') or 'no end date'}")
+        if data.get("extend_days"):
+            days = int(data["extend_days"])
+            if not 1 <= days <= 366:
+                raise ValueError("Extend by 1 to 366 days.")
+            if not plans.extend_current(conn, uid, days):
+                raise ValueError("There is no current plan to extend - change the plan instead.")
+            done.append(f"extended {days} days")
+        if "overrides" in data:
+            plans.set_overrides(conn, uid, data.get("overrides") or {}, admin["id"])
+            done.append("limits changed")
+        if "assigned_recruiter_id" in data:
+            rid = data.get("assigned_recruiter_id")
+            rec = models.get_user_by_id(int(rid)) if rid else None
+            if rid and (not rec or individuals.is_individual(rec)):
+                raise ValueError("Choose a recruiter.")
+            plans.set_assigned_recruiter(conn, uid, int(rid) if rid else None, admin["id"])
+            done.append(f"recruiter {rec['name'] if rec else 'none'}")
+        if "disabled" in data:
+            individuals.set_disabled(conn, uid, bool(data.get("disabled")))
+            done.append("disabled" if data.get("disabled") else "enabled")
+        row = _plan_row(conn, target)
+    except (ValueError, TypeError) as e:
+        return jsonify({"error": str(e)}), 400
+    finally:
+        conn.close()
+    if done:
+        _plan_log(admin, uid, "Individual plan changed", f"{target['name']}: " + ", ".join(done))
+    return jsonify(row)
+
+
+@app.route("/api/admin/plans/individuals/<int:uid>/usage", methods=["GET"])
+def api_admin_plans_usage(uid):
+    admin, err = _plans_admin()
+    if err:
+        return err
+    target = models.get_user_by_id(uid)
+    if not individuals.is_individual(target):
+        return jsonify({"error": "That account is not an Individual."}), 404
+    conn = models.get_db_connection()
+    try:
+        return jsonify({"entitlement": plans.entitlement(conn, uid), "events": plans.usage_events(conn, uid, 300),
+                        "features": plans.FEATURE_LABELS})
+    finally:
+        conn.close()
+
+
+@app.route("/api/admin/plans/settings", methods=["GET", "PUT"])
+def api_admin_plans_settings():
+    admin, err = _plans_admin()
+    if err:
+        return err
+    conn = models.get_db_connection()
+    try:
+        if request.method == "GET":
+            return jsonify(dict(plans.get_settings(conn), features=plans.FEATURE_LABELS))
+        try:
+            saved = plans.save_settings(conn, request.get_json(silent=True) or {})
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+    finally:
+        conn.close()
+    _plan_log(admin, 0, "Plan settings changed",
+              f"trial {saved['trial_days']} days, Pro Rs {saved['pro_price_paise'] / 100:.0f} / {saved['pro_period_days']} days")
+    return jsonify(saved)
+
+
+@app.route("/api/admin/plans/payments", methods=["GET"])
+def api_admin_plans_payments():
+    admin, err = _plans_admin()
+    if err:
+        return err
+    conn = models.get_db_connection()
+    try:
+        return jsonify(billing.list_payments(conn, _int_or_none(request.args.get("user_id"))))
+    finally:
+        conn.close()
+
+
+@app.route("/api/admin/plans/payments/manual", methods=["POST"])
+def api_admin_plans_manual_payment():
+    """Admin: a payment made outside the app (bank transfer / UPI) -> Pro for the given days."""
+    admin, err = _plans_admin()
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    target = models.get_user_by_id(_int_or_none(data.get("user_id")) or 0)
+    if not individuals.is_individual(target):
+        return jsonify({"error": "Choose an Individual."}), 400
+    conn = models.get_db_connection()
+    try:
+        amount = round(float(data.get("amount_rupees") or 0) * 100)
+        pay = billing.record_manual(conn, target["id"], amount, int(data.get("days") or 0), data.get("note") or "", admin["id"])
+    except (ValueError, TypeError):
+        return jsonify({"error": "Enter the amount in rupees and the number of days."}), 400
+    except billing.BillingError as e:
+        return jsonify({"error": str(e)}), e.status
+    finally:
+        conn.close()
+    _plan_log(admin, target["id"], "Manual payment recorded",
+              f"{target['name']}: Rs {pay['amount_paise'] / 100:.0f}, {pay['period_days']} days of Pro. {pay.get('note') or ''}")
+    return jsonify(pay)
+
+
+@app.route("/api/admin/plans/payments/<int:pid>/refund", methods=["POST"])
+def api_admin_plans_refund(pid):
+    """Admin: mark a payment refunded (refund it in the Razorpay dashboard first) - its Pro time is removed."""
+    admin, err = _plans_admin()
+    if err:
+        return err
+    conn = models.get_db_connection()
+    try:
+        pay = billing.mark_refunded(conn, pid, admin["id"])
+    except billing.BillingError as e:
+        return jsonify({"error": str(e)}), e.status
+    finally:
+        conn.close()
+    _plan_log(admin, pay["user_id"], "Payment refunded", f"Payment {pid}: Rs {pay['amount_paise'] / 100:.0f} refunded, Pro time removed")
+    return jsonify(pay)
+
+
+PLAN_REQUEST_STATUSES = ("new", "contacted", "converted", "closed")
+
+
+@app.route("/api/admin/plans/requests", methods=["GET"])
+def api_admin_plans_requests():
+    admin, err = _plans_admin()
+    if err:
+        return err
+    conn = models.get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("""SELECT r.*, u.name AS user_name, u.email AS user_email FROM plan_requests r
+                       LEFT JOIN users u ON u.id = r.user_id ORDER BY r.created_at DESC, r.id DESC LIMIT 500""")
+        return jsonify([dict(x) for x in cur.fetchall()])
+    finally:
+        conn.close()
+
+
+@app.route("/api/admin/plans/requests/<int:rid>", methods=["POST"])
+def api_admin_plans_request_update(rid):
+    admin, err = _plans_admin()
+    if err:
+        return err
+    status = str((request.get_json(silent=True) or {}).get("status") or "")
+    if status not in PLAN_REQUEST_STATUSES:
+        return jsonify({"error": "Status must be new, contacted, converted or closed."}), 400
+    conn = models.get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("UPDATE plan_requests SET status = ?, updated_at = ?, handled_by = ? WHERE id = ?",
+                    (status, plans.now_iso(), admin["id"], rid))
+        conn.commit()
+        cur.execute("SELECT * FROM plan_requests WHERE id = ?", (rid,))
+        row = cur.fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return jsonify({"error": "Request not found."}), 404
+    _plan_log(admin, dict(row)["user_id"], "Advanced request updated", f"Request {rid}: {status}")
+    return jsonify(dict(row))
+
 
 @app.route("/api/admin/recruiters/<int:recruiter_id>/region", methods=["POST"])
 def api_admin_recruiter_region(recruiter_id):

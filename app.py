@@ -317,7 +317,7 @@ def _asset_version(rel_path):
         return "0"
 
 
-ASSET_VERSIONS = {"css": _asset_version("css/style.css")}
+ASSET_VERSIONS = {"css": _asset_version("css/style.css"), "billing": _asset_version("js/billing.js")}
 
 
 @app.context_processor

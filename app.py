@@ -49,6 +49,7 @@ import sourcing_tracker
 import linkedin_outreach
 import vendors
 import individuals
+import plans
 import job_experience
 from datetime import datetime, timedelta, timezone, date as date_cls
 from flask.json.provider import DefaultJSONProvider
@@ -215,6 +216,79 @@ def _individual_plan_scope():
             return jsonify({"error": "This isn't part of the Individual plan."}), 403
         return redirect(url_for("dashboard"))
     return None
+
+
+def _plan_user():
+    """The signed-in Individual for plan metering (website session or the extension's key), or None."""
+    user = current_user()
+    if not user and request.path.startswith("/api/ext/"):
+        user = _ext_user()
+    return user if individuals.is_individual(user) else None
+
+
+def _plan_request_mode():
+    data = request.get_json(silent=True)
+    if isinstance(data, dict):
+        return str(data.get("mode") or "")
+    return str(request.form.get("mode") or "")
+
+
+def _plan_applies(endpoint):
+    """Does this request use a metered feature? (plans.METERED; some routes only for certain requests)"""
+    if endpoint == "api_applications":
+        return request.method == "POST"
+    if endpoint == "api_job_apply_status":
+        return str((request.get_json(silent=True) or {}).get("status") or "").lower() == "applied"
+    return request.method == "POST"
+
+
+@app.before_request
+def _plan_gate():
+    """Individual plans (plans.py): refuse a metered feature (402) when the plan has ended or its limit is used."""
+    feature = plans.METERED.get(request.endpoint or "")
+    if not feature or feature not in plans.BLOCKING_FEATURES or not _plan_applies(request.endpoint):
+        return None
+    user = _plan_user()
+    if not user:
+        return None
+    conn = models.get_db_connection()
+    try:
+        ok, body = plans.check(conn, user["id"], feature)
+    finally:
+        conn.close()
+    return None if ok else (jsonify(body), 402)
+
+
+@app.after_request
+def _plan_meter(response):
+    """Record one use of a metered feature after it succeeded (a failed request never uses up the plan)."""
+    try:
+        feature = plans.METERED.get(request.endpoint or "")
+        if not feature or not (200 <= response.status_code < 300) or not _plan_applies(request.endpoint):
+            return response
+        user = _plan_user()
+        if not user:
+            return response
+        body = response.get_json(silent=True) if response.is_json else None
+        if isinstance(body, dict) and body.get("error"):
+            return response
+        if feature == "resume_tailor":
+            if _plan_request_mode() == "analyze":             # the match check / choose-changes step: not a tailored resume yet
+                return response
+            if isinstance(body, dict) and body.get("changed") is False:
+                return response
+        source = "extension" if request.path.startswith("/api/ext/") else "web"
+        data = request.get_json(silent=True) or {}
+        job = data.get("job") if isinstance(data, dict) and isinstance(data.get("job"), dict) else {}
+        ref = str((data.get("job_id") if isinstance(data, dict) else None) or job.get("url") or job.get("title") or "")
+        conn = models.get_db_connection()
+        try:
+            plans.record(conn, user["id"], feature, source, ref)
+        finally:
+            conn.close()
+    except Exception:
+        logger.exception("Plan usage could not be recorded")
+    return response
 
 
 def _individual_profile_id(user):
@@ -955,10 +1029,15 @@ def api_jobs_search():
         paid = source in individuals.PAID_SOURCES     # only offered when the admin turned paid portals on for them
     no_scrape = (bool(data.get("no_scrape")) and paid) or company_sites     # company sites: read by the career-board sync, never a portal scrape
     will_scrape = (len(results) == 0 and not no_scrape) or (live_scrape and not company_sites and not (indiv and no_scrape))
-    limit_reached, usage = False, None
+    limit_reached, usage, plan_block = False, None, None
+    plan_feature = "paid_search" if paid else "job_search"
     if indiv:
         conn = models.get_db_connection()
         try:
+            if will_scrape:
+                ok, plan_block = plans.check(conn, user["id"], plan_feature)     # plan ended / plan limit used
+                if not ok:
+                    will_scrape, limit_reached = False, True
             # paid portals have their own (smaller) daily cap; free portals the normal daily limit
             reserve = individuals.reserve_paid_search if paid else individuals.reserve_search
             if will_scrape and not reserve(conn, user["id"]):
@@ -1025,6 +1104,12 @@ def api_jobs_search():
             r.pop("full_description", None)
             r["has_full_description"] = True
 
+    if indiv and will_scrape:                   # a live portal search was run: one use of the plan
+        conn = models.get_db_connection()
+        try:
+            plans.record(conn, user["id"], plan_feature, "web", (query or "")[:100])
+        finally:
+            conn.close()
     return jsonify({
         "jobs": results,
         "results": results,
@@ -1035,7 +1120,8 @@ def api_jobs_search():
         "is_24h_only": is_24h_only,
         "source": source,
         "limit_reached": limit_reached,
-        "usage": usage
+        "usage": usage,
+        "plan_block": plan_block,
     })
 
 def _capture_vendor(user, job, email="", cand=None, vendor_company="", client=""):
@@ -4131,7 +4217,7 @@ def _create_individual(admin, name, email, password, data):
     if not title:
         return jsonify({"error": "Job title is required - it is what their job search looks for."}), 400
     raw_limit = data.get("daily_limit")
-    limit = individuals.clean_limit(raw_limit) if str(raw_limit or "").strip() else individuals.DEFAULT_DAILY_LIMIT
+    limit = individuals.clean_limit(raw_limit) if str(raw_limit or "").strip() else "plan"     # "plan": the plan's own cap
     if not limit:
         return jsonify({"error": f"Daily job searches must be a whole number from 1 to {individuals.MAX_DAILY_LIMIT}."}), 400
     region = regions.candidate_region({"country": country})
@@ -4144,11 +4230,14 @@ def _create_individual(admin, name, email, password, data):
                                       visa_status="", target_rate="", assigned_user_id=uid)
     conn = models.get_db_connection()
     try:
-        individuals.set_daily_limit(conn, uid, limit)
+        plans.ensure_started(conn, uid)                 # the free trial starts now
+        if limit != "plan":
+            individuals.set_daily_limit(conn, uid, limit)
+        limit = individuals.daily_limit(conn, uid)
     finally:
         conn.close()
     models.log_activity(admin["id"], admin["name"], "Created Individual", "User", uid,
-                        f"Admin created Individual account for {name} ({email}), {country}, {limit} searches/day")
+                        f"Admin created Individual account for {name} ({email}), {country}, free trial, {limit} searches/day")
     return jsonify({"success": True, "user": {"id": uid, "name": name, "email": email, "role": individuals.ROLE},
                     "candidate_id": cand_id})
 

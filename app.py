@@ -2560,8 +2560,8 @@ try:
 except Exception as _ex:
     logger.warning(f"Career boards starter list not loaded: {_ex}")
 
-# CAREER_SYNC_HOURS (default 6 on the live server; off locally and in tests - no network in tests)
-_board_hours = float(os.getenv("CAREER_SYNC_HOURS", "6" if config.DATABASE_URL else "0") or 0)
+# CAREER_SYNC_HOURS (default 3 on the live server - about 380 company sites, read oldest first in 25-minute runs; off locally and in tests - no network in tests)
+_board_hours = float(os.getenv("CAREER_SYNC_HOURS", "3" if config.DATABASE_URL else "0") or 0)
 if _board_hours > 0:
     threading.Thread(target=_board_sync_loop, args=(_board_hours,), daemon=True).start()
 

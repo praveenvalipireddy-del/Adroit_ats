@@ -48,6 +48,7 @@ import canada_job_scrapers
 import sourcing_tracker
 import linkedin_outreach
 import vendors
+import billing
 import individuals
 import plans
 import job_experience
@@ -4290,6 +4291,117 @@ def api_individual_me():
     finally:
         conn.close()
     return jsonify({"profile_id": _individual_profile_id(user), **usage})
+
+# --- Plan & billing (plans.py, billing.py) -------------------------------------------------------------------
+
+def _plan_me_payload(conn, user):
+    s = plans.get_settings(conn)
+    e = plans.entitlement(conn, user["id"])
+    cur = conn.cursor()
+    cur.execute("SELECT id, status, created_at FROM plan_requests WHERE user_id = ? ORDER BY id DESC LIMIT 1", (user["id"],))
+    req = cur.fetchone()
+    return {"entitlement": e, "features": plans.FEATURE_LABELS, "razorpay_ready": billing.configured(),
+            "pro": {"price_paise": s["pro_price_paise"], "period_days": s["pro_period_days"], "limits": s["limits"]["pro"]},
+            "trial": {"days": s["trial_days"], "limits": s["limits"]["trial"]},
+            "advanced": {"requested": dict(req) if req else None},
+            "payments": [{k: p[k] for k in ("id", "amount_paise", "status", "created_at", "paid_at", "provider")}
+                         for p in billing.list_payments(conn, user["id"], limit=20) if p["status"] in ("paid", "refunded")]}
+
+
+@app.route("/api/plan/me", methods=["GET"])
+def api_plan_me():
+    """An Individual's plan, days left, usage against limits, and the Pro price (Advanced has no price)."""
+    user = current_user()
+    if not individuals.is_individual(user):
+        return jsonify({"error": "Individual accounts only."}), 403
+    conn = models.get_db_connection()
+    try:
+        return jsonify(_plan_me_payload(conn, user))
+    finally:
+        conn.close()
+
+
+@app.route("/api/plan/request", methods=["POST"])
+def api_plan_request():
+    """Advanced plan: 'Request a call back' - saved for the admin (Admin & Settings -> Individuals & billing)."""
+    user = current_user()
+    if not individuals.is_individual(user):
+        return jsonify({"error": "Individual accounts only."}), 403
+    data = request.get_json(silent=True) or {}
+    phone = str(data.get("phone") or "").strip()[:40]
+    if len(re.sub(r"\D", "", phone)) < 7:
+        return jsonify({"error": "Please enter a phone number we can call."}), 400
+    now = plans.now_iso()
+    conn = models.get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("""INSERT INTO plan_requests (user_id, phone, preferred_time, message, status, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, 'new', ?, ?)""",
+                    (user["id"], phone, str(data.get("preferred_time") or "").strip()[:100],
+                     str(data.get("message") or "").strip()[:1000], now, now))
+        conn.commit()
+    finally:
+        conn.close()
+    models.log_activity(user["id"], user.get("name") or "", "Advanced plan request", "Billing", user["id"], f"Call back requested on {phone}")
+    return jsonify({"success": True, "message": "Thanks! Our team will call you shortly."})
+
+
+@app.route("/api/billing/order", methods=["POST"])
+def api_billing_order():
+    """Start a Pro payment: a Razorpay order for the current Pro price."""
+    user = current_user()
+    if not individuals.is_individual(user):
+        return jsonify({"error": "Individual accounts only."}), 403
+    conn = models.get_db_connection()
+    try:
+        return jsonify(billing.create_order(conn, user))
+    except billing.BillingError as e:
+        return jsonify({"error": str(e)}), e.status
+    finally:
+        conn.close()
+
+
+@app.route("/api/billing/verify", methods=["POST"])
+def api_billing_verify():
+    """Razorpay Checkout finished: check the signature, confirm with Razorpay, add Pro."""
+    user = current_user()
+    if not individuals.is_individual(user):
+        return jsonify({"error": "Individual accounts only."}), 403
+    data = request.get_json(silent=True) or {}
+    order_id = str(data.get("razorpay_order_id") or "")
+    payment_id = str(data.get("razorpay_payment_id") or "")
+    conn = models.get_db_connection()
+    try:
+        row = billing._payment_by(conn, "razorpay_order_id", order_id) if order_id else None
+        if not row or int(row["user_id"]) != int(user["id"]):
+            return jsonify({"error": "Payment not found."}), 404
+        if not billing.verify_checkout_signature(order_id, payment_id, data.get("razorpay_signature")):
+            return jsonify({"error": "The payment could not be verified. If money was taken, contact us with your payment id."}), 400
+        billing.settle(conn, order_id, payment_id, by="checkout")
+        return jsonify({"success": True, **_plan_me_payload(conn, user)})
+    except billing.BillingError as e:
+        return jsonify({"error": str(e)}), e.status
+    finally:
+        conn.close()
+
+
+@app.route("/api/billing/webhook", methods=["POST"])
+def api_billing_webhook():
+    """Razorpay webhook (no login): payment.captured / order.paid add Pro even if the browser was closed."""
+    raw = request.get_data(cache=True) or b""
+    if not billing.verify_webhook_signature(raw, request.headers.get("X-Razorpay-Signature")):
+        return jsonify({"error": "bad signature"}), 400
+    try:
+        event = json.loads(raw.decode("utf-8") or "{}")
+    except ValueError:
+        return jsonify({"error": "bad body"}), 400
+    conn = models.get_db_connection()
+    try:
+        outcome = billing.handle_webhook(conn, event)
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "outcome": outcome})
+
 
 @app.route("/api/admin/recruiters/<int:recruiter_id>/region", methods=["POST"])
 def api_admin_recruiter_region(recruiter_id):

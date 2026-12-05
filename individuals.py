@@ -52,6 +52,9 @@ ALLOWED = {
     "api_ext_answers": {"POST"}, "api_ext_answers_save": {"POST"},                                 # AI answers to the form's extra questions
     "api_ext_job_status": {"POST"}, "api_ext_version": {"GET"}, "api_ext_linkedin_messaged": {"POST"}, "api_ext_save_job": {"POST"}, "api_ext_applied": {"POST"},
     "api_individual_me": {"GET"},
+    # Plan & billing (plans.py, billing.py)
+    "api_plan_me": {"GET"}, "api_plan_request": {"POST"}, "api_billing_order": {"POST"}, "api_billing_verify": {"POST"},
+    "api_billing_webhook": {"POST"},                             # signature-checked; never depends on who is signed in
 }
 
 # First entry is the default. The paid sources (PAID_SOURCES) are only offered to an Individual the admin turned

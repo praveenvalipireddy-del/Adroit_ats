@@ -135,6 +135,9 @@ r = client.post("/api/billing/order")
 o = r.get_json()
 check(r.status_code == 200 and o["amount"] == 99900 and o["currency"] == "INR" and o["key_id"] == "rzp_test_fixture", f"order: {o}")
 check("secret" not in json.dumps(o).lower(), "the key secret never reaches the browser")
+sent = [c for c in rz["calls"] if c[1] == "/orders"][-1][2]
+check(sent["notes"].get("app") == "jobhunt" and sent["receipt"].startswith("jh_"),
+      f"orders are tagged so they're told apart on a Razorpay account shared with another portal: {sent}")
 O1 = o["order_id"]
 check(pay_status(O1) == "created", "payment row saved as created")
 

@@ -89,7 +89,7 @@ def create_order(conn, user):
     amount, days = int(s["pro_price_paise"]), int(s["pro_period_days"])
     receipt = f"jh_{int(user['id'])}_{int(time.time())}"
     order = _http("POST", "/orders", {"amount": amount, "currency": "INR", "receipt": receipt,
-                                      "notes": {"user_id": str(user["id"]), "plan": "pro"}})
+                                      "notes": {"app": "jobhunt", "user_id": str(user["id"]), "plan": "pro"}})
     cur = conn.cursor()
     cur.execute("""INSERT INTO payments (user_id, provider, kind, razorpay_order_id, amount_paise, currency, status, plan,
                                          period_days, created_at)

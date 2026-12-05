@@ -134,11 +134,20 @@ default limits per plan).
 1. Keys (never in git): `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`.
    Locally in `.env`; on AWS add them to the `jobhunt/prod/provider-keys` secret (read by `provider_settings.py`).
    Without the key id/secret the Pay button says online payment is coming soon.
-2. Razorpay dashboard → Settings → **Payment capture: automatic**. (The server also captures an authorized payment itself.)
-3. Razorpay dashboard → Webhooks → add `https://jobhunt.stepss.in/api/billing/webhook`, events `payment.captured`,
+2. Payment capture: leave the account's setting as it is. The server captures an authorized payment itself before
+   adding Pro, so Job Hunt doesn't need automatic capture (that setting is account-wide and would also change any
+   other portal on the same Razorpay account).
+3. Razorpay dashboard → Webhooks → add a webhook **just for Job Hunt** at `https://jobhunt.stepss.in/api/billing/webhook`, events `payment.captured`,
    `order.paid`, `payment.failed`, with a secret → put that secret in `RAZORPAY_WEBHOOK_SECRET`. The webhook makes Pro
    start even if the person closes the tab right after paying.
 4. Use **test keys** (`rzp_test_...`) until you've tried it end to end; switch to live keys in the AWS secret.
+
+**Shared Razorpay account (another portal on the same account):** Job Hunt acts only on orders it created (stored in
+its `payments` table, owned by the signed-in user); webhook events for any other order are acknowledged and ignored.
+Its orders carry receipt `jh_<user>_<time>` and notes `app=jobhunt`, `user_id`, `plan` - filter on these in the
+dashboard and reports. Webhooks are account-wide: the other portal's webhook will also receive Job Hunt's payments and
+must ignore orders it doesn't know (and answer 200), or Razorpay keeps retrying and may disable it. The API keys are
+shared too: regenerating them for one portal breaks the other until both are updated.
 
 **Code:** `plans.py` (periods, limits, usage), `billing.py` (Razorpay), routes `/api/plan/*`, `/api/billing/*`,
 `/api/admin/plans/*` in `app.py`, UI `static/js/billing.js`. Design: `docs/superpowers/specs/2026-12-04-individual-subscriptions-design.md`.

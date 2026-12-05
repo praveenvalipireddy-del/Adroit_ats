@@ -135,6 +135,28 @@ res = cb.sync_all(conn, time_budget_s=60)
 check(res["boards"] == 6 and res["errors"] == 0, f"all six fixture boards read: {res}")
 check(peak_wd[0] == 1, f"never two Workday companies at once: {peak_wd[0]}")
 check(overlap[0], "a non-Workday company runs alongside a Workday one")
+
+# ---- 4. a Workday 429 (after its retries) pauses the other Workday companies until the next run
+read = []
+
+
+def fetch_429(ats, slug, company, now=None):
+    read.append(slug)
+    if ats == "workday":
+        raise http_error(429)
+    return []
+
+
+cb.fetch_board = fetch_429
+cur.execute("UPDATE career_boards SET last_checked_at = NULL")
+conn.commit()
+res = cb.sync_all(conn, time_budget_s=60)
+wd_read = [s for s in read if s in ("fx0", "fx1", "fx3")]
+check(len(wd_read) == 1, f"only one Workday company asked after a 429: {wd_read}")
+check(sorted(s for s in read if s not in wd_read) == ["fx2", "fx4", "fx5"], f"other portals still read: {read}")
+check(res.get("workday_paused") is True, f"the result says Workday was paused: {res}")
+cur.execute("SELECT COUNT(*) AS n FROM career_boards WHERE ats = 'workday' AND last_checked_at IS NULL")
+check(cur.fetchone()["n"] == 2, "the paused Workday companies go first next run")
 conn.close()
 
 if failures:

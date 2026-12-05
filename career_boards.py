@@ -401,7 +401,7 @@ http_text: Callable = _http_text
 
 # Workday answers "429 Too Many Requests" when it is asked quickly (about 22 of its 23 companies failed each run), so
 # its requests go one at a time with a short gap, and a 429 waits (Retry-After when given) and tries again.
-WORKDAY_GAP_S = 0.4
+WORKDAY_GAP_S = 1.0                   # one Workday request a second at most
 WORKDAY_RETRY_WAITS = (5, 15)         # seconds before the 2nd and 3rd try after a 429
 WORKDAY_MAX_RETRY_AFTER = 30
 sleep: Callable = time.sleep          # replaceable in tests
@@ -953,10 +953,15 @@ def sync_all(conn, time_budget_s: float = 1500) -> Dict:
     # one starts, so at most three companies' postings are ever in memory.
     pool = ThreadPoolExecutor(PARALLEL_BOARDS)
     queue = list(boards)
+    wd_paused = [False]
     pending = set()
     running = {}
     try:
         while queue or pending:
+            if wd_paused[0]:
+                # Workday still said 429 after its retries: leave its other companies for the next run (they stay
+                # oldest-checked, so they go first then) instead of asking more of them now
+                queue = [b for b in queue if b.get("ats") != "workday"]
             while queue and len(pending) < PARALLEL_BOARDS and time.monotonic() - started <= time_budget_s:
                 # at most one Workday company at a time (Workday rate-limits); the other slot takes the next non-Workday one
                 busy_wd = any(running.get(f) == "workday" for f in pending)
@@ -974,6 +979,9 @@ def sync_all(conn, time_budget_s: float = 1500) -> Dict:
                 running.pop(fut, None)
                 b, jobs, err = fut.result()
                 r = sync_board(conn, b, now=now, fetched=jobs, fetch_error=err)
+                if b.get("ats") == "workday" and err is not None and _status(err) == 429:
+                    wd_paused[0] = True
+                    totals["workday_paused"] = True
                 totals["boards"] += 1
                 totals["jobs"] += r["jobs"]
                 totals["new"] += r["new"]
